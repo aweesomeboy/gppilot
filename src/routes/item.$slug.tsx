@@ -34,7 +34,7 @@ export const Route = createFileRoute("/item/$slug")({
   component: ItemPage,
   errorComponent: ({ error }) => {
     const r = useRouter();
-    return <div className="p-10 text-center">{error.message} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
+    return <div className="p-10 text-center">{String((error as Error)?.message ?? error)} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
   },
   notFoundComponent: () => <div className="p-10 text-center">Item not found. <Link to="/" className="text-gold underline">Back to tracker</Link></div>,
 });

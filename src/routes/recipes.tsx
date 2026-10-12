@@ -21,7 +21,7 @@ export const Route = createFileRoute("/recipes")({
   component: Recipes,
   errorComponent: ({ error }) => {
     const r = useRouter();
-    return <div className="p-10 text-center">{error.message} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
+    return <div className="p-10 text-center">{String((error as Error)?.message ?? error)} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
   },
   notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
 });

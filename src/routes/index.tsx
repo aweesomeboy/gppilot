@@ -20,7 +20,7 @@ export const Route = createFileRoute("/")({
   component: Tracker,
   errorComponent: ({ error }) => {
     const r = useRouter();
-    return <div className="p-10 text-center">Couldn't load prices: {error.message} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
+    return <div className="p-10 text-center">Couldn't load prices: {String((error as Error)?.message ?? error)} <button className="text-gold underline" onClick={() => r.invalidate()}>Retry</button></div>;
   },
   notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
 });
