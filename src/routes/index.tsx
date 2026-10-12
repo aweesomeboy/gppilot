@@ -3,7 +3,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, TrendingUp } from "lucide-react";
 import { ago, allMetrics, fmt, iconUrl, marketQuery, signed, type Metrics } from "@/lib/osrs";
-import { Confidence, Momentum, Pressure } from "@/components/Indicators";
+import { Confidence, Momentum } from "@/components/Indicators";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -128,4 +128,3 @@ function Row({ m }: { m: Metrics }) {
   );
 }
 
-export { Pressure };
