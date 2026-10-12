@@ -56,7 +56,3 @@ export function SiteHeader() {
     </header>
   );
 }
-
-export function Gp({ v, short }: { v: number | null; short?: boolean }) {
-  return null as unknown as JSX.Element ?? (v && short);
-}
