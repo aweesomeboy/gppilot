@@ -143,7 +143,7 @@ function Panel({ title, lines, verb, footer }: { title: string; lines: Line[]; v
       ))}
       <div className="space-y-1 px-4 py-3 text-sm">
         {footer.map(([k, v], i) => (
-          <div key={k} className={`flex justify-between ${i === footer.length - 1 && footer.length > 1 ? "border-t border-border pt-2 font-semibold text-up" : "text-muted-foreground"}`}><span>{k}</span><span className="font-mono">{v}</span></div>
+          <div key={k} className={`flex justify-between ${k === "Profit" ? "border-t border-border pt-2 font-semibold text-up" : "text-muted-foreground"}`}><span>{k}</span><span className="font-mono">{v}</span></div>
         ))}
       </div>
     </div>
