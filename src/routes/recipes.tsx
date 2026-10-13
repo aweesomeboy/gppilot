@@ -33,9 +33,16 @@ function Recipes() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [patient, setPatient] = useState(false);
+  const [cat, setCat] = useState("All");
+  const cats = ["All", ...Array.from(new Set(RECIPES.map((r) => r.category)))];
 
   const rows = useMemo(() => {
-    const byName = new Map(data.items.map((i) => [i.name.toLowerCase(), i]));
+    const byName = new Map<string, MarketItem>();
+    for (const i of data.items) {
+      const k = i.name.toLowerCase(), prev = byName.get(k);
+      // duplicate names exist (e.g. untradeable variants) — prefer the one with live prices
+      if (!prev || (prev.high == null && i.high != null)) byName.set(k, i);
+    }
     return RECIPES.flatMap((r) => {
       const res = (list: typeof r.inputs, buy: boolean) =>
         list.map((l) => {
@@ -51,12 +58,14 @@ function Recipes() {
       const cost = inputs.reduce((s, l) => s + l.price * l.qty, 0);
       const value = outputs.reduce((s, l) => s + l.price * l.qty, 0);
       const tax = outputs.reduce((s, l) => s + geTax(l.price) * l.qty, 0);
-      const profit = value - cost - tax;
-      return [{ ...r, inputs, outputs, cost, value, tax, profit, roi: (profit / cost) * 100, members: [...inputs, ...outputs].some((l) => l.item.members) }];
+      const extraGp = r.extra?.gp ?? 0;
+      const profit = value - cost - tax - extraGp;
+      return [{ ...r, inputs, outputs, cost, value, tax, profit, extraGp, roi: (profit / (cost + extraGp)) * 100, members: [...inputs, ...outputs].some((l) => l.item.members) }];
     })
+      .filter((r) => cat === "All" || r.category === cat)
       .filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()))
       .sort((a, b) => b.profit - a.profit);
-  }, [data, q, patient]);
+  }, [data, q, patient, cat]);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-10">
@@ -75,6 +84,11 @@ function Recipes() {
           ))}
         </div>
       </div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        {cats.map((c) => (
+          <button key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</button>
+        ))}
+      </div>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full text-sm">
           <thead className="border-b-2 border-gold/60 text-xs text-muted-foreground">
@@ -89,7 +103,7 @@ function Recipes() {
                     <td className="pl-3 text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
                     <td className="px-2 py-2 font-medium">{r.name}</td>
                     <td className="px-2"><div className="flex items-center gap-1">{r.inputs.map((l) => <img key={l.item.id} title={l.item.name} src={iconUrl(l.item.icon)} className="h-6 w-6 object-contain" alt="" />)}<ArrowRight className="mx-1 h-3 w-3 text-muted-foreground" />{r.outputs.map((l) => <img key={l.item.id} title={l.item.name} src={iconUrl(l.item.icon)} className="h-6 w-6 object-contain" alt="" />)}</div></td>
-                    <td className="px-2 text-right font-mono">{fmt(r.cost)}</td>
+                    <td className="px-2 text-right font-mono">{fmt(r.cost + r.extraGp)}</td>
                     <td className={`px-2 text-right font-mono ${pos ? "text-up" : "text-down"}`}>{signed(r.profit)}</td>
                     <td className="px-2 text-right"><span className={`rounded-full px-2 py-0.5 text-xs ${pos ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>{r.roi.toFixed(2)}%</span></td>
                     <td className="px-2 text-xs text-muted-foreground">{r.skill ?? "—"}</td>
@@ -98,8 +112,8 @@ function Recipes() {
                   {isOpen && (
                     <tr className="border-b border-border/60 bg-muted/20"><td colSpan={8} className="p-4">
                       <div className="grid gap-4 md:grid-cols-2">
-                        <Panel title="Inputs" lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"]]} />
-                        <Panel title="Outputs" lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ["Profit", fmt(r.profit) + " gp"]]} />
+                        <Panel title="Inputs" lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra!.label, fmt(r.extra!.gp) + " gp"] as [string, string]] : [])]} />
+                        <Panel title="Outputs" lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ...(r.extra ? [[r.extra!.label, "-" + fmt(r.extra!.gp) + " gp"] as [string, string]] : []), ["Profit", fmt(r.profit) + " gp"]]} />
                       </div>
                     </td></tr>
                   )}
@@ -129,7 +143,7 @@ function Panel({ title, lines, verb, footer }: { title: string; lines: Line[]; v
       ))}
       <div className="space-y-1 px-4 py-3 text-sm">
         {footer.map(([k, v], i) => (
-          <div key={k} className={`flex justify-between ${i === footer.length - 1 && footer.length > 1 ? "border-t border-border pt-2 font-semibold text-up" : "text-muted-foreground"}`}><span>{k}</span><span className="font-mono">{v}</span></div>
+          <div key={k} className={`flex justify-between ${k === "Profit" ? "border-t border-border pt-2 font-semibold text-up" : "text-muted-foreground"}`}><span>{k}</span><span className="font-mono">{v}</span></div>
         ))}
       </div>
     </div>
