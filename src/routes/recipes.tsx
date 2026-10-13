@@ -111,6 +111,13 @@ function Recipes() {
                   </tr>
                   {isOpen && (
                     <tr className="border-b border-border/60 bg-muted/20"><td colSpan={8} className="p-4">
+                      <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-lg border border-border bg-background/60 px-4 py-2.5 text-xs text-muted-foreground">
+                        {r.skill && <span>Required level: <b className="text-foreground">{r.skill}</b></span>}
+                        <span>Time per craft: <b className="text-foreground">{r.time ? r.time.toFixed(1) + "s" : "Instant (NPC/GE)"}</b></span>
+                        <span>Profit per hour: <b className={`font-mono ${pos ? "text-up" : "text-down"}`}>{r.time ? signed(r.profit / r.time * 3600) + " gp" : "— volume-limited"}</b></span>
+                        {r.tools?.length ? <span>Tools: <b className="text-foreground">{r.tools.join(", ")}</b></span> : null}
+                        {r.extra && <span>{r.extra.label}: <b className="text-foreground">{fmt(r.extra.gp)} gp per craft</b></span>}
+                      </div>
                       <div className="grid gap-4 md:grid-cols-2">
                         <Panel title="Inputs" lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra!.label, fmt(r.extra!.gp) + " gp"] as [string, string]] : [])]} />
                         <Panel title="Outputs" lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ...(r.extra ? [[r.extra!.label, "-" + fmt(r.extra!.gp) + " gp"] as [string, string]] : []), ["Profit", fmt(r.profit) + " gp"]]} />
