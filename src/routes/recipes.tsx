@@ -58,9 +58,9 @@ function Recipes() {
       const cost = inputs.reduce((s, l) => s + l.price * l.qty, 0);
       const value = outputs.reduce((s, l) => s + l.price * l.qty, 0);
       const tax = outputs.reduce((s, l) => s + geTax(l.price) * l.qty, 0);
-      const extra = r.extra?.gp ?? 0;
-      const profit = value - cost - tax - extra;
-      return [{ ...r, inputs, outputs, cost, value, tax, profit, extra, roi: (profit / (cost + extra)) * 100, members: [...inputs, ...outputs].some((l) => l.item.members) }];
+      const extraGp = r.extra?.gp ?? 0;
+      const profit = value - cost - tax - extraGp;
+      return [{ ...r, inputs, outputs, cost, value, tax, profit, extraGp, roi: (profit / (cost + extraGp)) * 100, members: [...inputs, ...outputs].some((l) => l.item.members) }];
     })
       .filter((r) => cat === "All" || r.category === cat)
       .filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()))
@@ -103,7 +103,7 @@ function Recipes() {
                     <td className="pl-3 text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
                     <td className="px-2 py-2 font-medium">{r.name}</td>
                     <td className="px-2"><div className="flex items-center gap-1">{r.inputs.map((l) => <img key={l.item.id} title={l.item.name} src={iconUrl(l.item.icon)} className="h-6 w-6 object-contain" alt="" />)}<ArrowRight className="mx-1 h-3 w-3 text-muted-foreground" />{r.outputs.map((l) => <img key={l.item.id} title={l.item.name} src={iconUrl(l.item.icon)} className="h-6 w-6 object-contain" alt="" />)}</div></td>
-                    <td className="px-2 text-right font-mono">{fmt(r.cost + r.extra)}</td>
+                    <td className="px-2 text-right font-mono">{fmt(r.cost + r.extraGp)}</td>
                     <td className={`px-2 text-right font-mono ${pos ? "text-up" : "text-down"}`}>{signed(r.profit)}</td>
                     <td className="px-2 text-right"><span className={`rounded-full px-2 py-0.5 text-xs ${pos ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>{r.roi.toFixed(2)}%</span></td>
                     <td className="px-2 text-xs text-muted-foreground">{r.skill ?? "—"}</td>
