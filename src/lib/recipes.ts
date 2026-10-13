@@ -24,7 +24,7 @@ const unf = (herb: string, lvl: string): Recipe => ({
 
 const BAR: Record<string, string> = { Adamant: "Adamantite bar", Rune: "Runite bar" };
 const dartTips = (metal: string, lvl: string): Recipe => ({ name: `Smithing ${metal} dart tips`, category: "Smithing", skill: `Smithing ${lvl}`, time: 1.8, tools: ["Hammer"], inputs: [{ name: BAR[metal] ?? `${metal} bar`, qty: 1 }], outputs: [{ name: `${metal} dart tip`, qty: 10 }] });
-const darts = (metal: string, lvl: string): Recipe => ({ name: `Fletching ${metal} darts`, category: "Fletching", skill: `Fletching ${lvl}`, time: 1.8, tools: ["Feathers on tips (no extra tool)"], inputs: [{ name: `${metal} dart tip`, qty: 10 }, { name: "Feather", qty: 10 }], outputs: [{ name: `${metal} dart`, qty: 10 }] });
+const darts = (metal: string, lvl: string): Recipe => ({ name: `Fletching ${metal} darts`, category: "Fletching", skill: `Fletching ${lvl}`, time: 1.8, inputs: [{ name: `${metal} dart tip`, qty: 10 }, { name: "Feather", qty: 10 }], outputs: [{ name: `${metal} dart`, qty: 10 }] });
 const decant = (pot: string, from: number, to: number): Recipe => {
   const doses = from * to; // lowest common batch
   return { name: `Decanting ${pot}(${from}) → (${to})`, category: "Decanting", skill: "Bob Barter (free)", time: 0, inputs: [{ name: `${pot}(${from})`, qty: doses / from }], outputs: [{ name: `${pot}(${to})`, qty: doses / to }] };
@@ -32,7 +32,7 @@ const decant = (pot: string, from: number, to: number): Recipe => {
 const plankMake = (log: string, plank: string, coins: number): Recipe => ({ name: `Plank Make: ${plank}`, category: "Plank Make", skill: "Magic 86 (Lunar)", time: 1.8, inputs: [{ name: log, qty: 1 }, { name: "Astral rune", qty: 2 }, { name: "Nature rune", qty: 1 }], outputs: [{ name: plank, qty: 1 }], extra: { label: "Spell coins", gp: coins } });
 const sawmill = (log: string, plank: string, coins: number): Recipe => ({ name: `Sawmill: ${plank}`, category: "Plank Make", skill: "Sawmill operator", time: 0, inputs: [{ name: log, qty: 1 }], outputs: [{ name: plank, qty: 1 }], extra: { label: "Sawmill fee", gp: coins } });
 const tan = (hide: string, leather: string, coins: number): Recipe => ({ name: `Tanning ${leather}`, category: "Tanning", skill: "Tanner NPC", time: 0, inputs: [{ name: hide, qty: 1 }], outputs: [{ name: leather, qty: 1 }], extra: { label: "Tanning fee", gp: coins } });
-const unfBolts = (gem: string, bolt: string, lvl: string): Recipe => ({ name: `Tipping ${bolt}`, category: "Fletching", skill: `Fletching ${lvl}`, time: 1.8, tools: ["Chisel (for tips already cut)"], inputs: [{ name: `${gem} bolt tips`, qty: 10 }, { name: gem === "Dragonstone" || gem === "Onyx" ? "Runite bolts" : "Adamant bolts", qty: 10 }], outputs: [{ name: bolt, qty: 10 }] });
+const unfBolts = (gem: string, bolt: string, lvl: string): Recipe => ({ name: `Tipping ${bolt}`, category: "Fletching", skill: `Fletching ${lvl}`, time: 1.8, inputs: [{ name: `${gem} bolt tips`, qty: 10 }, { name: gem === "Dragonstone" || gem === "Onyx" ? "Runite bolts" : "Adamant bolts", qty: 10 }], outputs: [{ name: bolt, qty: 10 }] });
 
 const balls = (metal: string, bar: string, lvl: string): Recipe => ({ name: `Smelting ${metal} cannonballs`, category: "Smithing", skill: `Smithing ${lvl}`, time: 2.4, tools: ["Ammo mould"], inputs: [{ name: bar, qty: 1 }], outputs: [{ name: `${metal} cannonball`, qty: 4 }] });
 
@@ -74,8 +74,8 @@ export const RECIPES: Recipe[] = [
   { name: "Green d'hide body", category: "Crafting", skill: "Crafting 63", time: 1.8, tools: ["Needle + thread"], inputs: [{ name: "Green dragon leather", qty: 3 }], outputs: [{ name: "Green d'hide body", qty: 1 }] },
   { name: "Black d'hide body", category: "Crafting", skill: "Crafting 84", time: 1.8, tools: ["Needle + thread"], inputs: [{ name: "Black dragon leather", qty: 3 }], outputs: [{ name: "Black d'hide body", qty: 1 }] },
   { name: "Spinning Bow string", category: "Crafting", skill: "Crafting 10", time: 1.8, tools: ["Spinning wheel (location)"], inputs: [{ name: "Flax", qty: 1 }], outputs: [{ name: "Bow string", qty: 1 }] },
-  { name: "Stringing Yew longbow", category: "Fletching", skill: "Fletching 70", time: 1.8, tools: ["Knife (for (u) bows)"], inputs: [{ name: "Yew longbow (u)", qty: 1 }, { name: "Bow string", qty: 1 }], outputs: [{ name: "Yew longbow", qty: 1 }] },
-  { name: "Stringing Magic longbow", category: "Fletching", skill: "Fletching 85", time: 1.8, tools: ["Knife (for (u) bows)"], inputs: [{ name: "Magic longbow (u)", qty: 1 }, { name: "Bow string", qty: 1 }], outputs: [{ name: "Magic longbow", qty: 1 }] },
+  { name: "Stringing Yew longbow", category: "Fletching", skill: "Fletching 70", time: 1.8, inputs: [{ name: "Yew longbow (u)", qty: 1 }, { name: "Bow string", qty: 1 }], outputs: [{ name: "Yew longbow", qty: 1 }] },
+  { name: "Stringing Magic longbow", category: "Fletching", skill: "Fletching 85", time: 1.8, inputs: [{ name: "Magic longbow (u)", qty: 1 }, { name: "Bow string", qty: 1 }], outputs: [{ name: "Magic longbow", qty: 1 }] },
   { name: "Cooking Shark", category: "Cooking", skill: "Cooking 80", time: 1.8, inputs: [{ name: "Raw shark", qty: 1 }], outputs: [{ name: "Shark", qty: 1 }] },
   { name: "Cooking Anglerfish", category: "Cooking", skill: "Cooking 84", time: 1.8, inputs: [{ name: "Raw anglerfish", qty: 1 }], outputs: [{ name: "Anglerfish", qty: 1 }] },
   { name: "Cooking Karambwan", category: "Cooking", skill: "Cooking 30", time: 1.8, inputs: [{ name: "Raw karambwan", qty: 1 }], outputs: [{ name: "Cooked karambwan", qty: 1 }] },
