@@ -72,8 +72,8 @@ const SMITHING: Recipe[] = METALS.flatMap(([m, bar, base]) => SMITH.filter(([p])
 })));
 const LIMBS: Recipe[] = METALS.map(([m, bar, base]) => ({ name: `Smithing ${m === "Adamant" ? "Adamantite" : m === "Rune" ? "Runite" : m} limbs`, category: "Smithing", method: "Anvil", skill: `Smithing ${base + 6}`, time: 2.4, tools: ["Hammer"], inputs: [{ name: bar, qty: 1 }], outputs: [{ name: `${m === "Adamant" ? "Adamantite" : m === "Rune" ? "Runite" : m} limbs`, qty: 1 }] }));
 const BARS: [string, string, number, number, number][] = [["Iron", "Iron ore", 0, 15, 0], ["Steel", "Iron ore", 2, 30, 1], ["Mithril", "Mithril ore", 4, 50, 2], ["Adamantite", "Adamantite ore", 6, 70, 3], ["Runite", "Runite ore", 8, 85, 4]];
-const SMELT: Recipe[] = BARS.flatMap(([b, ore, coal, lvl, bf]) => [
-  { name: `Making ${b} bar`, category: "Blast Furnace", method: "Blast Furnace", skill: `Smithing ${lvl}`, time: 1.2, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal / 2 }] : [])], outputs: [{ name: `${b} bar`, qty: 1 }], extra: { label: "Blast Furnace fee (amortised)", gp: 0 * bf } },
+const SMELT: Recipe[] = BARS.flatMap(([b, ore, coal, lvl]) => [
+  { name: `Making ${b} bar`, category: "Blast Furnace", method: "Blast Furnace", skill: `Smithing ${lvl}`, time: 1.2, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal / 2 }] : [])], outputs: [{ name: `${b} bar`, qty: 1 }], extra: { label: "Blast Furnace fee (amortised)", gp: 18 } },
   { name: `Making ${b} bar (Normal furnace)`, category: "Smithing", method: "Furnace", skill: `Smithing ${lvl}`, time: 2.4, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal }] : [])], outputs: [{ name: `${b} bar`, qty: 1 }] },
   { name: `Making ${b} bar (Superheat)`, category: "Magic", method: "Superheat Item", skill: `Smithing ${lvl} + Magic 43`, time: 1.8, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal }] : []), { name: "Nature rune", qty: 1 }, { name: "Fire rune", qty: 4 }], outputs: [{ name: `${b} bar`, qty: 1 }] },
 ]);
