@@ -261,7 +261,7 @@ function RecipesUsing({ name }: { name: string }) {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const isOpen = open === r.name, main = r.outputs[0].item;
+              const isOpen = open === r.name, main = r.outputs[0]!.item;
               return (
                 <Fragment key={r.name}>
                   <tr className="cursor-pointer border-b border-border/60 odd:bg-muted/10 hover:bg-muted/30" onClick={() => setOpen(isOpen ? null : r.name)}>
