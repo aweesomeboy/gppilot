@@ -3,6 +3,8 @@ export type Recipe = {
   category: string;
   /** Required level / NPC or spell requirement, e.g. "Herblore 38" or "Bob Barter (free)". */
   skill?: string;
+  /** Method/location subtitle, e.g. "Anvil", "Blast Furnace". */
+  method?: string;
   /** Approximate seconds per craft action (one craft = the listed inputs → outputs). 0 = instant NPC/GE service. */
   time?: number;
   /** Non-consumed tools or equipment required (kept between crafts). */
@@ -23,7 +25,7 @@ const unf = (herb: string, lvl: string): Recipe => ({
 });
 
 const BAR: Record<string, string> = { Adamant: "Adamantite bar", Rune: "Runite bar" };
-const dartTips = (metal: string, lvl: string): Recipe => ({ name: `Smithing ${metal} dart tips`, category: "Smithing", skill: `Smithing ${lvl}`, time: 1.8, tools: ["Hammer"], inputs: [{ name: BAR[metal] ?? `${metal} bar`, qty: 1 }], outputs: [{ name: `${metal} dart tip`, qty: 10 }] });
+const dartTips = (metal: string, lvl: string): Recipe => ({ name: `Smithing ${metal} dart tips`, category: "Smithing", method: "Anvil", skill: `Smithing ${lvl}`, time: 1.8, tools: ["Hammer"], inputs: [{ name: BAR[metal] ?? `${metal} bar`, qty: 1 }], outputs: [{ name: `${metal} dart tip`, qty: 10 }] });
 const darts = (metal: string, lvl: string): Recipe => ({ name: `Fletching ${metal} darts`, category: "Fletching", skill: `Fletching ${lvl}`, time: 1.8, inputs: [{ name: `${metal} dart tip`, qty: 10 }, { name: "Feather", qty: 10 }], outputs: [{ name: `${metal} dart`, qty: 10 }] });
 const decant = (pot: string, from: number, to: number): Recipe => {
   const doses = from * to; // lowest common batch
@@ -59,8 +61,52 @@ export const EXTRA_RECIPES: Recipe[] = [
   { name: "Super restore(3)", category: "Herblore", skill: "Herblore 63", time: 1.2, inputs: [{ name: "Snapdragon potion (unf)", qty: 1 }, { name: "Red spiders' eggs", qty: 1 }], outputs: [{ name: "Super restore(3)", qty: 1 }] },
 ];
 
+const METALS: [string, string, number][] = [["Bronze", "Bronze bar", 1], ["Iron", "Iron bar", 15], ["Steel", "Steel bar", 30], ["Mithril", "Mithril bar", 50], ["Adamant", "Adamantite bar", 70], ["Rune", "Runite bar", 85]];
+const SMITH: [string, number, number, number?][] = [
+  ["dagger", 1, 0], ["sword", 1, 4], ["scimitar", 2, 5], ["longsword", 2, 6], ["med helm", 1, 3], ["full helm", 2, 7], ["sq shield", 2, 8], ["warhammer", 3, 9], ["battleaxe", 3, 10], ["chainbody", 3, 11], ["kiteshield", 3, 12], ["claws", 2, 13], ["2h sword", 3, 14], ["platelegs", 3, 16], ["plateskirt", 3, 16], ["platebody", 5, 18],
+  ["nails", 1, 4, 15], ["dart tip", 1, 4, 10], ["arrowtips", 1, 5, 15], ["knife", 1, 7, 5],
+];
+const SMITHING: Recipe[] = METALS.flatMap(([m, bar, base]) => SMITH.filter(([p]) => !(p === "dart tip" && ["Mithril", "Adamant", "Rune"].includes(m))).map(([piece, bars, off, out]) => ({
+  name: `Smithing ${m} ${piece}`, category: "Smithing", method: "Anvil", skill: `Smithing ${Math.min(99, base + off + (m === "Rune" && bars >= 3 ? 1 : 0))}`, time: 2.4 * bars, tools: ["Hammer"],
+  inputs: [{ name: bar, qty: bars }], outputs: [{ name: `${m} ${piece}`, qty: out ?? 1 }],
+})));
+const LIMBS: Recipe[] = METALS.map(([m, bar, base]) => ({ name: `Smithing ${m === "Adamant" ? "Adamantite" : m === "Rune" ? "Runite" : m} limbs`, category: "Smithing", method: "Anvil", skill: `Smithing ${base + 6}`, time: 2.4, tools: ["Hammer"], inputs: [{ name: bar, qty: 1 }], outputs: [{ name: `${m === "Adamant" ? "Adamantite" : m === "Rune" ? "Runite" : m} limbs`, qty: 1 }] }));
+const BARS: [string, string, number, number, number][] = [["Iron", "Iron ore", 0, 15, 0], ["Steel", "Iron ore", 2, 30, 1], ["Mithril", "Mithril ore", 4, 50, 2], ["Adamantite", "Adamantite ore", 6, 70, 3], ["Runite", "Runite ore", 8, 85, 4]];
+const SMELT: Recipe[] = BARS.flatMap(([b, ore, coal, lvl]) => [
+  { name: `Making ${b} bar`, category: "Blast Furnace", method: "Blast Furnace", skill: `Smithing ${lvl}`, time: 1.2, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal / 2 }] : [])], outputs: [{ name: `${b} bar`, qty: 1 }], extra: { label: "Blast Furnace fee (amortised)", gp: 18 } },
+  { name: `Making ${b} bar (Normal furnace)`, category: "Smithing", method: "Furnace", skill: `Smithing ${lvl}`, time: 2.4, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal }] : [])], outputs: [{ name: `${b} bar`, qty: 1 }] },
+  { name: `Making ${b} bar (Superheat)`, category: "Magic", method: "Superheat Item", skill: `Smithing ${lvl} + Magic 43`, time: 1.8, inputs: [{ name: ore, qty: 1 }, ...(coal ? [{ name: "Coal", qty: coal }] : []), { name: "Nature rune", qty: 1 }, { name: "Fire rune", qty: 4 }], outputs: [{ name: `${b} bar`, qty: 1 }] },
+]);
+const FLETCH: Recipe[] = [
+  { name: "Fletching Atlatl dart tips", category: "Fletching", method: "Knife", skill: "Fletching 74", time: 1.8, tools: ["Knife"], inputs: [{ name: "Broken antler", qty: 1 }], outputs: [{ name: "Atlatl dart tips", qty: 100 }] },
+  { name: "Fletching Atlatl darts", category: "Fletching", skill: "Fletching 74", time: 1.8, inputs: [{ name: "Atlatl dart tips", qty: 15 }, { name: "Feather", qty: 15 }], outputs: [{ name: "Atlatl dart", qty: 15 }] },
+  { name: "Fletching Headless arrows", category: "Fletching", skill: "Fletching 1", time: 1.8, inputs: [{ name: "Arrow shaft", qty: 15 }, { name: "Feather", qty: 15 }], outputs: [{ name: "Headless arrow", qty: 15 }] },
+  ...([["Bronze", 1], ["Iron", 15], ["Steel", 30], ["Mithril", 45], ["Adamant", 60], ["Rune", 75], ["Amethyst", 82], ["Dragon", 90]] as [string, number][]).map(([m, l]) => ({ name: `Fletching ${m} arrows`, category: "Fletching", skill: `Fletching ${l}`, time: 1.8, inputs: [{ name: `${m} arrowtips`, qty: 15 }, { name: "Headless arrow", qty: 15 }], outputs: [{ name: `${m} arrow`, qty: 15 }] })),
+  ...([["Oak", "Oak logs", 25], ["Willow", "Willow logs", 40], ["Maple", "Maple logs", 55], ["Yew", "Yew logs", 70], ["Magic", "Magic logs", 85]] as [string, string, number][]).flatMap(([w, log, l]) => [
+    { name: `Cutting ${w} longbow (u)`, category: "Fletching", method: "Knife", skill: `Fletching ${l}`, time: 1.8, tools: ["Knife"], inputs: [{ name: log, qty: 1 }], outputs: [{ name: `${w} longbow (u)`, qty: 1 }] },
+    { name: `Cutting ${w} shortbow (u)`, category: "Fletching", method: "Knife", skill: `Fletching ${l - 5}`, time: 1.8, tools: ["Knife"], inputs: [{ name: log, qty: 1 }], outputs: [{ name: `${w} shortbow (u)`, qty: 1 }] },
+    { name: `Stringing ${w} shortbow`, category: "Fletching", skill: `Fletching ${l - 5}`, time: 1.8, inputs: [{ name: `${w} shortbow (u)`, qty: 1 }, { name: "Bow string", qty: 1 }], outputs: [{ name: `${w} shortbow`, qty: 1 }] },
+  ]),
+];
+const MORE: Recipe[] = [
+  ...([["Oak", "Mithril bar", "Barbarian anvil", 55], ["Willow", "Adamantite bar", "Barbarian anvil", 75], ["Yew", "Runite bar", "Barbarian anvil", 90]] as [string, string, string, number][]).flatMap(([log, bar, meth, l]) => {
+    const m = bar === "Mithril bar" ? "Mithril" : bar === "Adamantite bar" ? "Adamant" : "Rune";
+    return [`${m} hasta`, `${m} spear`].map((o) => ({ name: `Making ${o}`, category: "Smithing", method: meth, skill: `Smithing ${l}`, time: 2.4, tools: ["Hammer"], inputs: [{ name: bar, qty: 1 }, { name: `${log} logs`, qty: 1 }], outputs: [{ name: o, qty: 1 }] }));
+  }),
+  ...(["Ranarr weed", "Toadflax", "Snapdragon", "Torstol", "Kwuarm", "Cadantine", "Irit leaf", "Avantoe", "Lantadyme", "Dwarf weed"]).map((h) => ({ name: `Cleaning Grimy ${h.toLowerCase()}`, category: "Herblore", skill: "Herblore", time: 0.6, inputs: [{ name: `Grimy ${h.toLowerCase()}`, qty: 1 }], outputs: [{ name: h, qty: 1 }] })),
+  { name: "Super attack(3)", category: "Herblore", skill: "Herblore 45", time: 1.2, inputs: [{ name: "Irit potion (unf)", qty: 1 }, { name: "Eye of newt", qty: 1 }], outputs: [{ name: "Super attack(3)", qty: 1 }] },
+  { name: "Super strength(3)", category: "Herblore", skill: "Herblore 55", time: 1.2, inputs: [{ name: "Kwuarm potion (unf)", qty: 1 }, { name: "Limpwurt root", qty: 1 }], outputs: [{ name: "Super strength(3)", qty: 1 }] },
+  { name: "Ranging potion(3)", category: "Herblore", skill: "Herblore 72", time: 1.2, inputs: [{ name: "Dwarf weed potion (unf)", qty: 1 }, { name: "Wine of zamorak", qty: 1 }], outputs: [{ name: "Ranging potion(3)", qty: 1 }] },
+  { name: "Cutting Ruby", category: "Crafting", skill: "Crafting 34", time: 1.2, tools: ["Chisel"], inputs: [{ name: "Uncut ruby", qty: 1 }], outputs: [{ name: "Ruby", qty: 1 }] },
+  { name: "Cutting Emerald", category: "Crafting", skill: "Crafting 27", time: 1.2, tools: ["Chisel"], inputs: [{ name: "Uncut emerald", qty: 1 }], outputs: [{ name: "Emerald", qty: 1 }] },
+  { name: "Cooking Lobster", category: "Cooking", skill: "Cooking 40", time: 1.8, inputs: [{ name: "Raw lobster", qty: 1 }], outputs: [{ name: "Lobster", qty: 1 }] },
+  { name: "Cooking Swordfish", category: "Cooking", skill: "Cooking 45", time: 1.8, inputs: [{ name: "Raw swordfish", qty: 1 }], outputs: [{ name: "Swordfish", qty: 1 }] },
+  { name: "Cooking Dark crab", category: "Cooking", skill: "Cooking 90", time: 1.8, inputs: [{ name: "Raw dark crab", qty: 1 }], outputs: [{ name: "Dark crab", qty: 1 }] },
+];
+
 export const RECIPES: Recipe[] = [
-  ...EXTRA_RECIPES,
+  ...EXTRA_RECIPES.filter((r) => !/^Smelting (Steel|Runite) bar$|^Smithing (Mithril|Adamant|Rune) dart tips$/.test(r.name)),
+  ...SMITHING, ...LIMBS, ...SMELT, ...FLETCH, ...MORE,
   { name: "Making Gilded dragonhide set", category: "Sets", time: 0, inputs: [{ name: "Gilded d'hide body", qty: 1 }, { name: "Gilded d'hide chaps", qty: 1 }, { name: "Gilded d'hide vambraces", qty: 1 }], outputs: [{ name: "Gilded dragonhide set", qty: 1 }] },
   { name: "Breaking Gilded dragonhide set", category: "Sets", time: 0, inputs: [{ name: "Gilded dragonhide set", qty: 1 }], outputs: [{ name: "Gilded d'hide body", qty: 1 }, { name: "Gilded d'hide chaps", qty: 1 }, { name: "Gilded d'hide vambraces", qty: 1 }] },
   { name: "Making Rune armour set (lg)", category: "Sets", time: 0, inputs: [{ name: "Rune full helm", qty: 1 }, { name: "Rune platebody", qty: 1 }, { name: "Rune platelegs", qty: 1 }, { name: "Rune kiteshield", qty: 1 }], outputs: [{ name: "Rune armour set (lg)", qty: 1 }] },

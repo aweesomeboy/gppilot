@@ -1,13 +1,18 @@
 import { createFileRoute, notFound, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { Fragment, useMemo, useState } from "react";
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowDownWideNarrow, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ExternalLink, Star } from "lucide-react";
 import { ago, allMetrics, fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
-import { Confidence, Momentum, Pressure } from "@/components/Indicators";
+import { calcRecipes, type CalcLine } from "@/lib/recipe-calc";
+import { Confidence, Momentum } from "@/components/Indicators";
 
 type Step = "5m" | "1h" | "6h" | "24h";
+type Range = "Live" | "1W" | "1M" | "6M" | "1Y" | "5Y" | "All";
+const RANGES: Record<Range, { step: Step; n?: number }> = {
+  Live: { step: "5m" }, "1W": { step: "1h", n: 168 }, "1M": { step: "6h", n: 120 }, "6M": { step: "24h", n: 180 }, "1Y": { step: "24h" }, "5Y": { step: "24h" }, All: { step: "24h" },
+};
 const seriesQuery = (id: number, step: Step) =>
   queryOptions({ queryKey: ["ts", id, step], queryFn: () => getTimeseries({ data: { id, step } }), staleTime: 60_000 });
 
@@ -20,7 +25,7 @@ export const Route = createFileRoute("/item/$slug")({
   },
   head: ({ loaderData }) => {
     const t = loaderData ? `${loaderData.name} — OSRS GE Price, Margin & Flip Data` : "Item unavailable — OSRS Flipstone";
-    const d = loaderData ? `Live ${loaderData.name} prices, profit after 2% tax, buy limit, alch value and charts.` : "Item not found.";
+    const d = loaderData ? `Live ${loaderData.name} prices, profit after 2% tax, buy limit, alch value, recipes and charts.` : "Item not found.";
     const img = loaderData?.icon ? iconUrl(loaderData.icon) : null;
     return {
       meta: [
@@ -39,112 +44,306 @@ export const Route = createFileRoute("/item/$slug")({
   notFoundComponent: () => <div className="p-10 text-center">Item not found. <Link to="/" className="text-gold underline">Back to tracker</Link></div>,
 });
 
+const Icon = ({ icon, name, size = "h-7 w-7" }: { icon: string; name: string; size?: string }) => (
+  <img src={iconUrl(icon)} alt={name} loading="lazy" className={`${size} object-contain [image-rendering:pixelated]`} />
+);
+
+function trend(mom: number | null) {
+  if (mom == null || Math.abs(mom) < 1) return { label: "Stable", cls: "border-border bg-muted text-muted-foreground", sym: "=" };
+  return mom > 0 ? { label: "Uptrend", cls: "border-up/40 bg-up/10 text-up", sym: "↑" } : { label: "Downtrend", cls: "border-down/40 bg-down/10 text-down", sym: "↓" };
+}
+
 function ItemPage() {
   const { slug } = Route.useParams();
   const { data } = useSuspenseQuery(marketQuery);
   const m = useMemo(() => allMetrics(data.items).find((i) => i.slug === slug)!, [data, slug]);
-  const [step, setStep] = useState<Step>("1h");
-  const ts = useQuery(seriesQuery(m.id, step));
-
-  const chart = (ts.data ?? []).map((p) => ({
-    t: p.timestamp * 1000, high: p.avgHighPrice, low: p.avgLowPrice, buyVol: p.highPriceVolume, sellVol: p.lowPriceVolume,
-  }));
-  const fmtTime = (t: number) => {
-    const d = new Date(t);
-    return step === "24h" || step === "6h" ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  };
-  const hiLo = chart.reduce((a, p) => ({ max: Math.max(a.max, p.high ?? 0), min: Math.min(a.min, p.low ?? Infinity) }), { max: 0, min: Infinity });
-  const breakEven = m.low != null ? Math.ceil(m.low / 0.98) : null;
-  const pos = (m.profit ?? 0) >= 0;
+  const [showDetails, setShowDetails] = useState(true);
+  const tr = trend(m.momentum);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8">
       <Link to="/" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Back to tracker</Link>
 
-      <section className="flex flex-wrap items-start gap-5 rounded-xl border border-border bg-card p-6">
-        <div className="grid h-20 w-20 place-items-center rounded-lg bg-muted"><img src={iconUrl(m.icon)} alt={m.name} className="h-12 w-12 object-contain [image-rendering:pixelated] scale-150" /></div>
+      <section className="flex flex-wrap items-center gap-5 rounded-xl border border-border bg-card p-6">
+        <Icon icon={m.icon} name={m.name} size="h-16 w-16" />
         <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-baseline gap-3">
             <h1 className="font-display text-3xl font-bold">{m.name}</h1>
-            <span className={`rounded px-2 py-0.5 text-xs ${m.members ? "bg-gold/15 text-gold" : "bg-muted text-muted-foreground"}`}>{m.members ? "Members" : "F2P"}</span>
+            <span className="font-mono text-xs text-muted-foreground">· id {m.id}</span>
           </div>
-          <p className="mt-1 text-sm italic text-muted-foreground">"{m.examine}"</p>
-          <div className="mt-2 flex gap-4 text-xs text-muted-foreground">
-            <span>ID {m.id}</span>
-            <a className="inline-flex items-center gap-1 hover:text-gold" target="_blank" rel="noreferrer" href={`https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id=${m.id}`}>Wiki <ExternalLink className="h-3 w-3" /></a>
+          <div className="mt-1 text-lg text-muted-foreground">Buy <span className="text-foreground">{fmt(m.low)}</span> · Sell <span className="text-foreground">{fmt(m.high)}</span></div>
+          <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold uppercase tracking-wide">
+            <span className={`rounded border px-2 py-0.5 ${m.members ? "border-gold/40 bg-gold/10 text-gold" : "border-border bg-muted text-muted-foreground"}`}>{m.members ? "Members" : "F2P"}</span>
+            <span className={`rounded border px-2 py-0.5 ${tr.cls}`}>{tr.sym} {tr.label}</span>
+            <a className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 normal-case text-muted-foreground hover:text-gold" target="_blank" rel="noreferrer" href={`https://oldschool.runescape.wiki/w/Special:Lookup?type=item&id=${m.id}`}>Wiki <ExternalLink className="h-3 w-3" /></a>
           </div>
+          <p className="mt-2 text-sm italic text-muted-foreground">"{m.examine}"</p>
         </div>
         <div className="text-right">
           <div className="text-xs text-muted-foreground">Profit / flip</div>
-          <div className={`font-mono text-3xl font-bold ${pos ? "text-up" : "text-down"}`}>{signed(m.profit, false)}</div>
-          <div className="text-sm text-muted-foreground">ROI {m.roi?.toFixed(2) ?? "—"}% · Max/4h {signed(m.potential)}</div>
+          <div className={`font-mono text-3xl font-bold ${(m.profit ?? 0) >= 0 ? "text-up" : "text-down"}`}>{signed(m.profit, false)}</div>
+          <div className="text-sm text-muted-foreground">Max/4h {signed(m.potential)} · Last trade {ago(m.lastTrade)}</div>
+          <div className="mt-2 flex justify-end gap-3 text-xs"><Confidence v={m.confidence} /><Momentum v={m.momentum} /></div>
         </div>
       </section>
 
-      <section className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Instant buy (high)" value={`${fmt(m.high)} gp`} sub={ago(m.highTime)} tone="up" />
-        <Stat label="Instant sell (low)" value={`${fmt(m.low)} gp`} sub={ago(m.lowTime)} tone="down" />
-        <Stat label="Margin" value={`${fmt(m.margin)} gp`} sub={`Tax -${fmt(m.tax)} gp (2%, cap 5m)`} />
-        <Stat label="Break-even sell" value={`${fmt(breakEven)} gp`} sub="Sell price needed after tax" />
-        <Stat label="Buy limit" value={fmt(m.limit)} sub="Resets every 4 hours" />
-        <Stat label="24h volume" value={fmt(m.volume)} sub={`${fmt(m.highVol)} bought · ${fmt(m.lowVol)} sold`} />
-        <Stat label="24h avg buy / sell" value={`${fmt(m.avgHigh, true)} / ${fmt(m.avgLow, true)}`} sub="Volume-weighted" />
-        <Stat label="Chart range" value={`${fmt(hiLo.min === Infinity ? null : hiLo.min, true)} – ${fmt(hiLo.max || null, true)}`} sub={`Low – high (${step} view)`} />
-      </section>
+      <PriceChart id={m.id} name={m.name} icon={m.icon} high={m.high} low={m.low} momentum={m.momentum} />
 
-      <section className="mt-4 grid gap-3 md:grid-cols-3">
-        <Card title="Confidence"><Confidence v={m.confidence} /><p className="mt-2 text-xs text-muted-foreground">Score {m.confidence}/100 from volume, trade freshness and spread sanity.</p></Card>
-        <Card title="Momentum"><div className="text-lg"><Momentum v={m.momentum} /></div><p className="mt-2 text-xs text-muted-foreground">Current mid-price vs 24h average.</p></Card>
-        <Card title="Volume pressure"><Pressure v={m.pressure} /><p className="mt-2 text-xs text-muted-foreground">Share of 24h trades filled at the instant-buy price.</p></Card>
-      </section>
-
-      <section className="mt-4 grid gap-3 md:grid-cols-4">
-        <Stat label="High alch" value={`${fmt(m.highalch)} gp`} />
-        <Stat label="Low alch" value={`${fmt(m.lowalch)} gp`} />
-        <Stat label="Alch profit" value={signed(m.alchProfit, false)} sub="High alch − buy − nature rune" tone={(m.alchProfit ?? 0) > 0 ? "up" : "down"} />
-        <Stat label="Store value" value={`${fmt(m.value)} gp`} />
-      </section>
-
-      <section className="mt-4 rounded-xl border border-border bg-card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold">Price history</h2>
-          <div className="flex rounded-lg border border-input p-0.5 text-xs">
-            {(["5m", "1h", "6h", "24h"] as Step[]).map((s) => (
-              <button key={s} onClick={() => setStep(s)} className={`rounded-md px-3 py-1 ${step === s ? "bg-gold/15 text-gold" : "text-muted-foreground"}`}>{{ "5m": "1D", "1h": "1W", "6h": "1M", "24h": "1Y" }[s]}</button>
-            ))}
+      <button onClick={() => setShowDetails((s) => !s)} className="mt-6 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        {showDetails ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{showDetails ? "Hide" : "Show"} item details
+      </button>
+      {showDetails && (
+        <section className="mt-2 rounded-xl border border-border bg-card p-6">
+          <div className="mb-4 border-l-2 border-gold pl-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Item details</div>
+          <div className="grid gap-x-12 md:grid-cols-2">
+            <div>
+              <Row l="Daily Volume" v={fmt(m.volume)} />
+              <Row l="24h High" v={fmt(m.avgHigh)} tone="up" />
+              <Row l="24h Low" v={fmt(m.avgLow)} tone="down" />
+              <Row l="Margin" v={fmt(m.margin)} />
+              <Row l="Profit (after tax)" v={fmt(m.profit)} tone={(m.profit ?? 0) >= 0 ? "up" : "down"} />
+              <Row l="ROI" v={m.roi == null ? "—" : `${m.roi.toFixed(2)}%`} tone={(m.roi ?? 0) >= 0 ? "up" : "down"} />
+              <Row l="Low Alch" v={fmt(m.lowalch)} />
+            </div>
+            <div>
+              <Row l="Item ID" v={String(m.id)} />
+              <Row l="Type" v={m.members ? "Members" : "F2P"} />
+              <Row l="Buy Limit (4h)" v={fmt(m.limit)} />
+              <Row l="High Alch" v={fmt(m.highalch)} />
+              <Row l="Alch profit" v={signed(m.alchProfit, false)} tone={(m.alchProfit ?? 0) > 0 ? "up" : "down"} />
+              <Row l="GE Tax (2%)" v={fmt(m.tax)} />
+              <Row l="Store Value" v={fmt(m.value)} />
+            </div>
           </div>
-        </div>
-        <div className="h-80">
-          {ts.isLoading ? <div className="grid h-full place-items-center text-sm text-muted-foreground">Loading chart…</div> : (
-            <ResponsiveContainer>
-              <ComposedChart data={chart}>
-                <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                <XAxis dataKey="t" tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
-                <YAxis yAxisId="p" stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(v, true)} domain={["auto", "auto"]} width={60} />
-                <YAxis yAxisId="v" orientation="right" hide />
-                <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }} labelFormatter={(t) => new Date(t).toLocaleString()} formatter={(v: number, n) => [fmt(v), n]} />
-                <Bar yAxisId="v" dataKey="buyVol" name="Buy volume" stackId="v" fill="var(--up)" opacity={0.25} />
-                <Bar yAxisId="v" dataKey="sellVol" name="Sell volume" stackId="v" fill="var(--down)" opacity={0.25} />
-                <Line yAxisId="p" dataKey="high" name="Buy price" stroke="var(--up)" dot={false} strokeWidth={2} connectNulls />
-                <Line yAxisId="p" dataKey="low" name="Sell price" stroke="var(--down)" dot={false} strokeWidth={2} connectNulls />
-              </ComposedChart>
-            </ResponsiveContainer>
-          )}
-        </div>
-      </section>
+        </section>
+      )}
+
+      <RecipesUsing name={m.name} />
     </main>
   );
 }
 
-function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "up" | "down" }) {
+function Row({ l, v, tone }: { l: string; v: string; tone?: "up" | "down" }) {
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={`mt-1 font-mono text-lg font-semibold ${tone === "up" ? "text-up" : tone === "down" ? "text-down" : ""}`}>{value}</div>
-      {sub && <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>}
+    <div className="flex items-center justify-between border-b border-border/60 py-2.5 text-sm last:border-0">
+      <span className="text-muted-foreground">{l}</span>
+      <span className={`font-mono font-semibold ${tone === "up" ? "text-up" : tone === "down" ? "text-down" : ""}`}>{v}</span>
     </div>
   );
 }
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div className="rounded-lg border border-border bg-card p-4"><div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</div>{children}</div>;
+
+function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name: string; icon: string; high: number | null; low: number | null; momentum: number | null }) {
+  const [range, setRange] = useState<Range>("Live");
+  const { step, n } = RANGES[range];
+  const ts = useQuery(seriesQuery(id, step));
+  const raw = ts.data ?? [];
+  const sliced = n ? raw.slice(-n) : raw;
+  const chart = sliced.map((p) => ({ t: p.timestamp * 1000, high: p.avgHighPrice, low: p.avgLowPrice, buyVol: p.highPriceVolume, sellVol: -p.lowPriceVolume }));
+  const buyVol = sliced.reduce((s, p) => s + p.highPriceVolume, 0);
+  const sellVol = sliced.reduce((s, p) => s + p.lowPriceVolume, 0);
+  const total = buyVol + sellVol;
+  const buyPct = total ? Math.round((buyVol / total) * 100) : 50;
+  const fmtTime = (t: number) => {
+    const d = new Date(t);
+    return step === "5m" || step === "1h" ? d.toLocaleTimeString(undefined, { hour: "numeric" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  const tr = trend(momentum);
+  const tip = { contentStyle: { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }, labelFormatter: (t: number) => new Date(t).toLocaleString() };
+
+  return (
+    <section className="mt-4 rounded-xl border border-border bg-card p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex rounded-lg border border-input p-0.5 text-xs">
+          {(Object.keys(RANGES) as Range[]).map((r) => (
+            <button key={r} onClick={() => setRange(r)} className={`rounded-md px-3 py-1 ${range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground hover:text-foreground"}`}>{r === "Live" ? "• Live" : r}</button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <Icon icon={icon} name={name} />
+          <span className="font-display text-lg font-bold">{name}</span>
+          <span className={`rounded-md border px-2 py-0.5 text-xs ${tr.cls}`}>{tr.sym} {tr.label} {momentum == null ? "" : `${momentum > 0 ? "+" : ""}${momentum.toFixed(1)}% today`}</span>
+        </div>
+        <div className="flex gap-3 text-xs text-muted-foreground"><span><span className="text-up">—</span> Buy price</span><span><span className="text-down">—</span> Sell price</span></div>
+      </div>
+      {(range === "5Y" || range === "All") && <p className="mb-2 text-xs text-muted-foreground">The price source provides up to 365 daily points, so this shows the last year.</p>}
+      {ts.isLoading ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Loading chart…</div> : (
+        <>
+          <div className="h-80">
+            <ResponsiveContainer>
+              <ComposedChart data={chart} syncId="px" margin={{ right: 60 }}>
+                <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+                <XAxis dataKey="t" tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
+                <YAxis stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(v, true)} domain={["auto", "auto"]} width={60} />
+                <Tooltip {...tip} formatter={(v: number, nm) => [fmt(v), nm]} />
+                {high != null && <ReferenceLine y={high} stroke="var(--up)" strokeDasharray="4 4" label={{ value: fmt(high, true), position: "right", fill: "var(--up)", fontSize: 11 }} />}
+                {low != null && <ReferenceLine y={low} stroke="var(--down)" strokeDasharray="4 4" label={{ value: fmt(low, true), position: "right", fill: "var(--down)", fontSize: 11 }} />}
+                <Line dataKey="high" name="Buy price" stroke="var(--up)" dot={false} strokeWidth={2} connectNulls />
+                <Line dataKey="low" name="Sell price" stroke="var(--down)" dot={false} strokeWidth={2} connectNulls />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="h-28">
+            <ResponsiveContainer>
+              <ComposedChart data={chart} syncId="px" stackOffset="sign" margin={{ right: 60 }}>
+                <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+                <XAxis dataKey="t" tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
+                <YAxis stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(Math.abs(v), true)} width={60} />
+                <Tooltip {...tip} formatter={(v: number, nm) => [fmt(Math.abs(v)), nm]} />
+                <Bar dataKey="buyVol" name="Buy volume" stackId="v" fill="var(--up)" />
+                <Bar dataKey="sellVol" name="Sell volume" stackId="v" fill="var(--down)" />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mx-auto mt-4 max-w-md text-center">
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Buy / sell pressure</div>
+            <div className="flex items-center gap-2 font-mono text-sm">
+              <span className="text-up">{buyPct}%</span>
+              <div className="relative h-2.5 flex-1 overflow-hidden rounded-full bg-down">
+                <div className="h-full bg-up" style={{ width: `${buyPct}%` }} />
+                <div className="absolute inset-y-[-2px] left-1/2 w-0.5 bg-foreground" />
+              </div>
+              <span className="text-down">{100 - buyPct}%</span>
+            </div>
+            <div className="mt-2 grid grid-cols-3 text-xs">
+              <div><div className="text-muted-foreground">BUY VOL</div><div className="font-mono font-bold text-up">{fmt(buyVol, true)}</div></div>
+              <div><div className="text-muted-foreground">RATIO</div><div className="font-mono font-bold text-foreground">1:{buyVol ? (sellVol / buyVol).toFixed(1) : "—"}</div></div>
+              <div><div className="text-muted-foreground">SELL VOL</div><div className="font-mono font-bold text-down">{fmt(sellVol, true)}</div></div>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Lines({ list }: { list: CalcLine[] }) {
+  return (
+    <div className="flex items-center justify-end gap-1">
+      {list.map((l) => (
+        <span key={l.item.id} className="relative" title={`${l.qty} × ${l.item.name}`}>
+          <Icon icon={l.item.icon} name={l.item.name} />
+          {l.qty > 1 && <span className="absolute -bottom-1 -right-1 rounded bg-muted px-1 font-mono text-[10px] leading-4">{l.qty}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function RecipesUsing({ name }: { name: string }) {
+  const { data } = useSuspenseQuery(marketQuery);
+  const [pBuy, setPBuy] = useState(true);
+  const [pSell, setPSell] = useState(true);
+  const [open, setOpen] = useState<string | null>(null);
+  const [fav, setFav] = useState<Set<string>>(new Set());
+  const [asc, setAsc] = useState(false);
+  const key = name.toLowerCase();
+  const rows = useMemo(
+    () => calcRecipes(data.items, pBuy, pSell, (r) => [...r.inputs, ...r.outputs].some((l) => l.name.toLowerCase() === key))
+      .sort((a, b) => (asc ? a.profit - b.profit : b.profit - a.profit)),
+    [data, key, pBuy, pSell, asc],
+  );
+  if (!rows.length) return null;
+  const skillBadges = (s?: string) => (s ?? "").split(" + ").map((x) => x.match(/^([A-Za-z]+) (\d+)$/)).filter(Boolean) as RegExpMatchArray[];
+
+  return (
+    <section className="mt-8">
+      <h2 className="mb-3 font-display text-xl font-bold">Recipes Using {name}</h2>
+      <div className="overflow-x-auto rounded-xl border border-border bg-card">
+        <table className="w-full min-w-[900px] text-sm">
+          <thead className="border-b-2 border-gold/70 bg-muted/40 text-left">
+            <tr>
+              <th className="w-8" /><th className="w-8 py-3"><Star className="mx-auto h-4 w-4 text-muted-foreground" /></th><th className="w-10" />
+              <th className="py-3">Recipe</th><th className="text-right">Inputs</th><th className="w-8" /><th>Outputs</th>
+              <th className="text-right">Input Cost</th>
+              <th className="cursor-pointer text-right text-gold" onClick={() => setAsc((a) => !a)}><span className="inline-flex items-center gap-1">Profit <ArrowDownWideNarrow className={`h-4 w-4 ${asc ? "rotate-180" : ""}`} /></span></th>
+              <th className="text-center">ROI</th><th>Skills</th><th className="pr-4">Members</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const isOpen = open === r.name, main = r.outputs[0]!.item;
+              return (
+                <Fragment key={r.name}>
+                  <tr className="cursor-pointer border-b border-border/60 odd:bg-muted/10 hover:bg-muted/30" onClick={() => setOpen(isOpen ? null : r.name)}>
+                    <td className="pl-3 text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
+                    <td className="text-center" onClick={(e) => { e.stopPropagation(); setFav((f) => { const n = new Set(f); n.has(r.name) ? n.delete(r.name) : n.add(r.name); return n; }); }}>
+                      <Star className={`mx-auto h-4 w-4 ${fav.has(r.name) ? "fill-gold text-gold" : "text-muted-foreground"}`} />
+                    </td>
+                    <td><Icon icon={main.icon} name={main.name} /></td>
+                    <td className="py-2"><div>{r.name}</div>{r.method && <div className="text-xs text-gold/80">{r.method}</div>}</td>
+                    <td><Lines list={r.inputs} /></td>
+                    <td className="text-center text-muted-foreground"><ArrowRight className="mx-auto h-4 w-4" /></td>
+                    <td><div className="flex [&>div]:justify-start"><Lines list={r.outputs} /></div></td>
+                    <td className="text-right font-mono">{fmt(r.cost)}<span className="text-[10px] text-muted-foreground"> gp</span></td>
+                    <td className={`text-right font-mono font-semibold ${r.profit >= 0 ? "text-up" : "text-down"}`}>{signed(r.profit)}</td>
+                    <td className="text-center"><span className={`rounded-full px-2 py-0.5 font-mono text-xs ${r.profit >= 0 ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>{r.roi > 0 ? "+" : ""}{r.roi.toFixed(2)}%</span></td>
+                    <td><div className="flex gap-1">{skillBadges(r.skill).map((s) => (
+                      <span key={s[1]} className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs" title={`${s[1]} ${s[2]}`}>
+                        <img src={iconUrl(`${s[1]}_icon.png`)} alt={s[1]} className="h-3.5 w-3.5" />{s[2]}
+                      </span>))}
+                      {!skillBadges(r.skill).length && r.skill && <span className="text-xs text-muted-foreground">{r.skill}</span>}
+                    </div></td>
+                    <td className="pr-4 text-xs"><span className={r.members ? "text-gold" : "text-muted-foreground"}>★</span> {r.members ? "MEM" : "F2P"}</td>
+                  </tr>
+                  {isOpen && (
+                    <tr className="border-b border-border/60 bg-background/40">
+                      <td colSpan={12} className="p-4">
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <Panel title="Inputs" toggle={pBuy ? "Patient Buy" : "Instant Buy"} onToggle={() => setPBuy((v) => !v)}>
+                            {r.inputs.map((l) => <LineRow key={l.item.id} l={l} verb="Buy" />)}
+                            <Total rows={[["Total Input Cost:", `${fmt(r.cost)} gp`]]} />
+                          </Panel>
+                          <Panel title="Outputs" toggle={pSell ? "Patient Sell" : "Instant Sell"} onToggle={() => setPSell((v) => !v)}>
+                            {r.outputs.map((l) => <LineRow key={l.item.id} l={l} verb="Sell" />)}
+                            <Total rows={[
+                              ["Total Output Value:", `${fmt(r.value)} gp`],
+                              ["Total Input Cost:", `-${fmt(r.cost)} gp`],
+                              ["GE Tax (2%):", `-${fmt(r.tax)} gp`],
+                              ...(r.extraGp ? [[`${r.extra!.label}:`, `-${fmt(r.extraGp)} gp`] as [string, string]] : []),
+                            ]} profit={r.profit} />
+                          </Panel>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Panel({ title, toggle, onToggle, children }: { title: string; toggle: string; onToggle: () => void; children: React.ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-4 py-2">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</span>
+        <button onClick={onToggle} className="rounded bg-gold/15 px-2 py-0.5 text-xs text-gold">{toggle}</button>
+      </div>
+      {children}
+    </div>
+  );
+}
+function LineRow({ l, verb }: { l: CalcLine; verb: string }) {
+  return (
+    <Link to="/item/$slug" params={{ slug: slugify(l.item.name) }} className="flex items-center gap-3 border-b border-border/60 px-4 py-2 hover:bg-muted/30">
+      <Icon icon={l.item.icon} name={l.item.name} size="h-8 w-8" />
+      <div>
+        <div>{l.item.name}</div>
+        <div className="text-xs text-muted-foreground">{verb} <b className="text-foreground">{l.qty}</b> at <b className="text-foreground">{fmt(l.price)}</b> gp each</div>
+        <div className="text-[11px] text-muted-foreground">Daily volume: {fmt(l.item.highVol + l.item.lowVol)}</div>
+      </div>
+    </Link>
+  );
+}
+function Total({ rows, profit }: { rows: [string, string][]; profit?: number }) {
+  return (
+    <div className="px-4 py-2 text-sm">
+      {rows.map(([a, b]) => <div key={a} className="flex justify-between py-0.5 text-muted-foreground"><span>{a}</span><span className="font-mono text-foreground">{b}</span></div>)}
+      {profit != null && <div className="mt-1 flex justify-between border-t border-border pt-2 font-semibold"><span>Profit:</span><span className={`font-mono ${profit >= 0 ? "text-up" : "text-down"}`}>{fmt(profit)} gp</span></div>}
+    </div>
+  );
 }
