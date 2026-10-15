@@ -185,7 +185,7 @@ function AlertEditor({ value, hit, onSave }: { value?: RecipeAlert; hit: boolean
   const save = () => {
     const a = { minProfit: num(p), minRoi: num(roi) };
     onSave(a);
-    if (a.minProfit == null && a.minRoi == null) return toast("Alert removed");
+    if (a.minProfit == null && a.minRoi == null) { toast("Alert removed"); return; }
     toast("Alert saved", { description: "You'll be notified here when this recipe crosses your threshold." });
     if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission();
   };
