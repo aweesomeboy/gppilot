@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type RecipeAlert = { minProfit?: number; minRoi?: number };
+export type RecipeAlert = { minProfit?: number | undefined; minRoi?: number | undefined };
 type Prefs = { favs: string[]; alerts: Record<string, RecipeAlert> };
 const KEY = "osrs-recipe-prefs-v1";
 
