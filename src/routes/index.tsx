@@ -1,8 +1,9 @@
+import { TimeAgo } from "@/components/TimeAgo";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, TrendingUp } from "lucide-react";
-import { ago, allMetrics, fmt, iconUrl, marketQuery, signed, type Metrics } from "@/lib/osrs";
+import { allMetrics, fmt, iconUrl, marketQuery, signed, type Metrics } from "@/lib/osrs";
 import { Confidence, Momentum } from "@/components/Indicators";
 
 export const Route = createFileRoute("/")({
@@ -73,7 +74,7 @@ function Tracker() {
         <select value={minVol} onChange={(e) => { setMinVol(+e.target.value); setPage(0); }} className="rounded-lg border border-input bg-card px-3 py-2 text-sm">
           <option value={0}>Any volume</option><option value={100}>Vol ≥ 100</option><option value={1000}>Vol ≥ 1k</option><option value={10000}>Vol ≥ 10k</option>
         </select>
-        <span className="text-xs text-muted-foreground">{rows.length.toLocaleString()} items · updated {ago(Math.floor(data.at / 1000))}</span>
+        <span className="text-xs text-muted-foreground">{rows.length.toLocaleString()} items · updated <TimeAgo t={Math.floor(data.at / 1000)} /></span>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
@@ -123,7 +124,7 @@ function Row({ m }: { m: Metrics }) {
       <td className={`px-2 font-mono ${(m.alchProfit ?? 0) > 0 ? "text-up" : "text-muted-foreground"}`}>{signed(m.alchProfit)}</td>
       <td className="px-2"><Confidence v={m.confidence} /></td>
       <td className="px-2"><Momentum v={m.momentum} /></td>
-      <td className="whitespace-nowrap px-2 text-xs text-muted-foreground">{ago(m.lastTrade)}</td>
+      <td className="whitespace-nowrap px-2 text-xs text-muted-foreground"><TimeAgo t={m.lastTrade} /></td>
     </tr>
   );
 }

@@ -1,9 +1,10 @@
+import { TimeAgo } from "@/components/TimeAgo";
 import { createFileRoute, notFound, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownWideNarrow, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ExternalLink, Star } from "lucide-react";
-import { ago, allMetrics, fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/osrs";
+import { allMetrics, fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
 import { calcRecipes, type CalcLine } from "@/lib/recipe-calc";
 import { Confidence, Momentum } from "@/components/Indicators";
@@ -82,7 +83,7 @@ function ItemPage() {
         <div className="text-right">
           <div className="text-xs text-muted-foreground">Profit / flip</div>
           <div className={`font-mono text-3xl font-bold ${(m.profit ?? 0) >= 0 ? "text-up" : "text-down"}`}>{signed(m.profit, false)}</div>
-          <div className="text-sm text-muted-foreground">Max/4h {signed(m.potential)} · Last trade {ago(m.lastTrade)}</div>
+          <div className="text-sm text-muted-foreground">Max/4h {signed(m.potential)} · Last trade <TimeAgo t={m.lastTrade} /></div>
           <div className="mt-2 flex justify-end gap-3 text-xs"><Confidence v={m.confidence} /><Momentum v={m.momentum} /></div>
         </div>
       </section>
