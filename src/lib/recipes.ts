@@ -50,7 +50,6 @@ export const EXTRA_RECIPES: Recipe[] = [
   { name: "Smelting Steel bar", category: "Smithing", skill: "Smithing 30", time: 2.4, inputs: [{ name: "Iron ore", qty: 1 }, { name: "Coal", qty: 2 }], outputs: [{ name: "Steel bar", qty: 1 }] },
   { name: "Smelting Gold bar", category: "Smithing", skill: "Smithing 40", time: 2.4, inputs: [{ name: "Gold ore", qty: 1 }], outputs: [{ name: "Gold bar", qty: 1 }] },
   { name: "Smelting Runite bar", category: "Smithing", skill: "Smithing 85", time: 2.4, inputs: [{ name: "Runite ore", qty: 1 }, { name: "Coal", qty: 8 }], outputs: [{ name: "Runite bar", qty: 1 }] },
-  { name: "Smelting Cannonballs from ore", category: "Smithing", skill: "Smithing 35", time: 4.8, tools: ["Ammo mould"], inputs: [{ name: "Iron ore", qty: 1 }, { name: "Coal", qty: 2 }], outputs: [{ name: "Steel cannonball", qty: 4 }] },
   { name: "Blowing Unpowered orb", category: "Crafting", skill: "Crafting 46", time: 1.8, tools: ["Glassblowing pipe"], inputs: [{ name: "Molten glass", qty: 1 }], outputs: [{ name: "Unpowered orb", qty: 1 }] },
   { name: "Charging Air orb", category: "Magic", skill: "Magic 66", time: 1.8, inputs: [{ name: "Unpowered orb", qty: 1 }, { name: "Cosmic rune", qty: 3 }], outputs: [{ name: "Air orb", qty: 1 }] },
   { name: "Air battlestaff", category: "Crafting", skill: "Crafting 66", time: 1.8, inputs: [{ name: "Battlestaff", qty: 1 }, { name: "Air orb", qty: 1 }], outputs: [{ name: "Air battlestaff", qty: 1 }] },
