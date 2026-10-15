@@ -178,7 +178,7 @@ function Panel({ title, lines, verb, footer }: { title: string; lines: Line[]; v
   );
 }
 
-function AlertEditor({ value, hit, onSave }: { value?: RecipeAlert; hit: boolean; onSave: (a: RecipeAlert | null) => void }) {
+function AlertEditor({ value, hit, onSave }: { value: RecipeAlert | undefined; hit: boolean; onSave: (a: RecipeAlert | null) => void }) {
   const [p, setP] = useState(value?.minProfit?.toString() ?? "");
   const [roi, setRoi] = useState(value?.minRoi?.toString() ?? "");
   const num = (v: string) => (v.trim() === "" || isNaN(Number(v)) ? undefined : Number(v));
