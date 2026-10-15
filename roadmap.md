@@ -1,3 +1,3 @@
 # Roadmap
-- [ ] Recipe profit/ROI threshold alerts
-- [ ] Save favorite recipes (persist across visits)
+- [x] Recipe profit/ROI threshold alerts
+- [x] Save favorite recipes (persist across visits)
