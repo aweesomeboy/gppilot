@@ -8,3 +8,6 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+- Calculate recipe-page totals through the shared recipe calculator so independent buy/sell modes use the same pricing and tax rules as item pages.
+- Size expanded recipe breakdowns to their table's scroll container so totals stay visible on narrow screens.
