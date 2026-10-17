@@ -6,6 +6,7 @@ import { alertHit, useRecipePrefs, type RecipeAlert } from "@/lib/recipe-prefs";
 import { ArrowRight, Bell, BellRing, BookOpen, Star, ChevronDown, ChevronRight, Search } from "lucide-react";
 import { fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/osrs";
 import { RECIPES } from "@/lib/recipes";
+import { compareDecants, recipeVolume } from "@/lib/recipe-volume";
 import { calcRecipes } from "@/lib/recipe-calc";
 import { Button } from "@/components/ui/button";
 import type { MarketItem } from "@/lib/osrs.functions";
@@ -43,6 +44,8 @@ function Recipes() {
     return { ...prev, [name]: { ...mode, [side]: !mode[side] } };
   });
   const [cat, setCat] = useState("All");
+  const decanting = cat === "Decanting";
+  const [decantSort, setDecantSort] = useState("best");
   const prefs = useRecipePrefs();
   const cats = ["All", "★ Favorites", "Alerts", ...Array.from(new Set(RECIPES.map((r) => r.category)))];
 
@@ -60,8 +63,8 @@ function Recipes() {
       .map((r) => ({ ...r, hit: alertHit(prefs.alerts[r.name], r.profit, r.roi) }))
       .filter((r) => cat === "All" || (cat === "★ Favorites" ? prefs.favs.includes(r.name) : cat === "Alerts" ? !!prefs.alerts[r.name] : r.category === cat))
       .filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()))
-      .sort((a, b) => b.profit - a.profit);
-  }, [data, q, patient, modes, cat, prefs.favs, prefs.alerts]);
+      .sort((a, b) => decanting ? decantSort === "profit" ? b.profit - a.profit : decantSort === "volume" ? recipeVolume(b).batches - recipeVolume(a).batches : compareDecants(a, b) : b.profit - a.profit);
+  }, [data, q, patient, modes, cat, decanting, decantSort, prefs.favs, prefs.alerts]);
 
   // Toast when a recipe newly crosses its alert threshold (checked on every live price refresh)
   const prevHits = useRef<Set<string> | null>(null);
@@ -100,15 +103,17 @@ function Recipes() {
           <Button variant="ghost" key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
         ))}
       </div>
+      {decanting && <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-semibold">Decanting opportunities</h2><label className="flex items-center gap-2 text-xs text-muted-foreground">Sort by<select aria-label="Sort decanting" value={decantSort} onChange={(e) => setDecantSort(e.target.value)} className="rounded-md border border-input bg-card px-2 py-2 text-foreground"><option value="best">Best profit × volume</option><option value="profit">Profit per batch</option><option value="volume">Daily batch volume</option></select></label></div>}
       <div className="[container-type:inline-size] overflow-x-auto rounded-lg border border-border bg-card">
         <table className="w-full min-w-[820px] text-sm">
           <thead className="sticky top-0 z-10 bg-card whitespace-nowrap border-b-2 border-gold/60 text-xs text-muted-foreground">
-            <tr><th className="w-8" /><th className="w-8" /><th className="px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th><th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
+            <tr><th className="w-8" /><th className="w-8" /><th className="px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th>{decanting && <><th className="px-2 text-right font-medium">Input vol / 24h</th><th className="px-2 text-right font-medium">Output vol / 24h</th><th className="px-2 text-right font-medium" title="Positive net profit per batch × observed daily batch volume, limited by the quieter side. Not guaranteed earnings.">Volume-adjusted profit*</th></>}<th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
           </thead>
           <tbody>
-            {!rows.length && <tr><td colSpan={9} className="px-4 py-8 text-left text-muted-foreground">No recipes found.</td></tr>}
+            {!rows.length && <tr><td colSpan={decanting ? 12 : 9} className="px-4 py-8 text-left text-muted-foreground">No recipes found.</td></tr>}
             {rows.map((r) => {
               const isOpen = open === r.name, pos = r.profit >= 0;
+              const volume = recipeVolume(r);
               const mode = modes[r.name] ?? { buy: patient, sell: patient };
               return (
                 <Fragment key={r.name}>
@@ -120,6 +125,7 @@ function Recipes() {
                     <td className="px-2 text-right font-mono">{fmt(r.cost + r.extraGp)}</td>
                     <td className={`px-2 text-right font-mono ${pos ? "text-up" : "text-down"}`}>{signed(r.profit)}</td>
                     <td className="px-2 text-right"><span className={`rounded-full px-2 py-0.5 text-xs ${pos ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>{r.roi.toFixed(2)}%</span></td>
+                    {decanting && <><td className="px-2 text-right font-mono">{fmt(volume.inputVolume)}</td><td className="px-2 text-right font-mono">{fmt(volume.outputVolume)}</td><td className="px-2 text-right"><div className="font-mono text-gold">{fmt(volume.potential)} gp</div><div className="whitespace-nowrap text-[10px] text-muted-foreground">{fmt(volume.batches)} batches / 24h</div></td></>}
                     <td className="px-2 text-xs text-muted-foreground"><div className="flex flex-wrap gap-1">{r.skill ? r.skill.split(" + ").map((skill) => {
                       const match = skill.match(/^([A-Za-z]+) (\d+)(.*)$/);
                       return match ? <span key={skill} title={skill} className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-1"><img src={iconUrl(`${match[1]}_icon.png`)} alt={match[1]} className="h-3.5 w-3.5 object-contain" />{match[2]}{match[3]}</span> : <span key={skill}>{skill}</span>;
@@ -127,7 +133,7 @@ function Recipes() {
                     <td className="px-3 text-xs text-muted-foreground">{r.members ? "P2P" : "F2P"}</td>
                   </tr>
                   {isOpen && (
-                    <tr className="border-b border-border/60 bg-muted/20"><td colSpan={9} className="p-0">
+                    <tr className="border-b border-border/60 bg-muted/20"><td colSpan={decanting ? 12 : 9} className="p-0">
                       <div className="sticky left-0 box-border w-[100cqw] min-w-0 p-3 md:p-4">
                       <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 px-1 py-2.5 [&>span]:min-w-0 [&>span]:break-words text-xs text-muted-foreground">
                         {r.skill && <span>Required level: <b className="text-foreground">{r.skill}</b></span>}
@@ -137,10 +143,10 @@ function Recipes() {
                         {r.extra && <span>{r.extra.label}: <b className="text-foreground">{fmt(r.extra.gp)} gp per craft</b></span>}
                       </div>
                       <AlertEditor value={prefs.alerts[r.name]} hit={r.hit} onSave={(a) => prefs.setAlert(r.name, a)} />
-                      <div className="grid gap-4 md:grid-cols-2">
+                      {r.category === "Decanting" ? <DecantBreakdown inputs={r.inputs} outputs={r.outputs} buy={mode.buy} sell={mode.sell} onBuy={() => toggleMode(r.name, "buy")} onSell={() => toggleMode(r.name, "sell")} /> : <div className="grid gap-4 md:grid-cols-2">
                         <Panel title="Inputs" patient={mode.buy} onToggle={() => toggleMode(r.name, "buy")} lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra.label, fmt(r.extra.gp) + " gp"] as [string, string]] : [])]} />
                         <Panel title="Outputs" patient={mode.sell} onToggle={() => toggleMode(r.name, "sell")} lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ...(r.extra ? [[r.extra.label, "-" + fmt(r.extra.gp) + " gp"] as [string, string]] : []), ["Profit", fmt(r.profit) + " gp"]]} />
-                      </div>
+                      </div>}
                       </div>
                     </td></tr>
                   )}
@@ -150,6 +156,7 @@ function Recipes() {
           </tbody>
         </table>
       </div>
+      {decanting && <p className="mt-2 text-xs text-muted-foreground">*Net profit × observed 24h batch volume, limited by the quieter side. Market activity estimate, not guaranteed fills or earnings.</p>}
     </main>
   );
 }
@@ -200,4 +207,9 @@ function AlertEditor({ value, hit, onSave }: { value: RecipeAlert | undefined; h
       {value && <span className={hit ? "text-up" : ""}>{hit ? "● Threshold met" : "Waiting for threshold"}</span>}
     </div>
   );
+}
+
+
+function DecantBreakdown({ inputs, outputs, buy, sell, onBuy, onSell }: { inputs: Line[]; outputs: Line[]; buy: boolean; sell: boolean; onBuy: () => void; onSell: () => void }) {
+  return <div className="overflow-x-auto rounded-md border border-border"><table className="w-full text-xs"><thead className="bg-muted/50 text-left text-muted-foreground"><tr><th className="px-2 py-2">Item</th><th className="px-2 text-right">Qty</th><th className="px-2 text-right">Each / gp</th><th className="px-2 text-right">24h vol</th></tr></thead><tbody>{[{ lines: inputs, patient: buy, toggle: onBuy, verb: "Buy" }, { lines: outputs, patient: sell, toggle: onSell, verb: "Sell" }].map(({ lines, patient, toggle, verb }) => <Fragment key={verb}><tr className="border-t border-border bg-muted/20"><td colSpan={4} className="px-2 py-1"><Button size="sm" variant="ghost" aria-pressed={patient} onClick={toggle} className="text-gold">{patient ? "Patient" : "Instant"} {verb}</Button></td></tr>{lines.map((l) => <tr key={l.item.id} className="border-t border-border/60"><td className="px-2 py-3"><Link to="/item/$slug" params={{ slug: slugify(l.item.name) }} className="flex items-center gap-2 hover:text-gold"><img src={iconUrl(l.item.icon)} alt="" className="h-7 w-7 shrink-0 object-contain" /><span>{l.item.name}</span></Link></td><td className="px-2 text-right font-mono">{l.qty}</td><td className="px-2 text-right font-mono">{fmt(l.price)}</td><td className="px-2 text-right font-mono">{fmt(l.item.highVol + l.item.lowVol)}</td></tr>)}</Fragment>)}</tbody></table></div>;
 }
