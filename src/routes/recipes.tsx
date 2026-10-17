@@ -25,7 +25,7 @@ export const Route = createFileRoute("/recipes")({
   component: Recipes,
   errorComponent: ({ error }) => {
     const r = useRouter();
-    return <div className="p-10 text-center">{String((error as Error)?.message ?? error)} <Button className="text-gold underline" onClick={() => r.invalidate()}>Retry</Button></div>;
+    return <div className="p-10 text-center">{String((error as Error)?.message ?? error)} <Button variant="ghost" className="text-gold underline" onClick={() => r.invalidate()}>Retry</Button></div>;
   },
   notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
 });
@@ -91,13 +91,13 @@ function Recipes() {
         </div>
         <div className="flex rounded-lg border border-input bg-card p-0.5 text-sm">
           {[false, true].map((p) => (
-            <Button key={String(p)} onClick={() => { setPatient(p); setModes({}); }} className={`rounded-md px-3 py-1.5 ${patient === p ? "bg-gold/15 text-gold" : "text-muted-foreground"}`}>{p ? "Patient (offers)" : "Instant"}</Button>
+            <Button variant="ghost" key={String(p)} onClick={() => { setPatient(p); setModes({}); }} className={`rounded-md px-3 py-1.5 ${patient === p ? "bg-gold/15 text-gold" : "text-muted-foreground"}`}>{p ? "Patient (offers)" : "Instant"}</Button>
           ))}
         </div>
       </div>
       <div className="mb-3 flex flex-wrap gap-2">
         {cats.map((c) => (
-          <Button key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
+          <Button variant="ghost" key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
         ))}
       </div>
       <div className="[container-type:inline-size] overflow-x-auto rounded-lg border border-border bg-card">
@@ -114,7 +114,7 @@ function Recipes() {
                 <Fragment key={r.name}>
                   <tr onClick={() => setOpen(isOpen ? null : r.name)} className={`cursor-pointer border-b border-border/60 hover:bg-accent/60 ${r.hit ? "bg-gold/10" : ""}`}>
                     <td className="pl-3 text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
-                    <td className="px-1" onClick={(e) => { e.stopPropagation(); prefs.toggleFav(r.name); }}><Button aria-label={prefs.favs.includes(r.name) ? "Remove favorite" : "Add favorite"} className="p-1"><Star className={`h-4 w-4 ${prefs.favs.includes(r.name) ? "fill-gold text-gold" : "text-muted-foreground hover:text-gold"}`} /></Button></td>
+                    <td className="px-1" onClick={(e) => { e.stopPropagation(); prefs.toggleFav(r.name); }}><Button variant="ghost" aria-label={prefs.favs.includes(r.name) ? "Remove favorite" : "Add favorite"} className="p-1"><Star className={`h-4 w-4 ${prefs.favs.includes(r.name) ? "fill-gold text-gold" : "text-muted-foreground hover:text-gold"}`} /></Button></td>
                     <td className="px-2 py-2 font-medium"><span className="inline-flex items-center gap-1.5"><img src={iconUrl(r.outputs[0]?.item.icon ?? "")} alt="" className="h-7 w-7 shrink-0 object-contain" />{r.name}{prefs.alerts[r.name] && (r.hit ? <BellRing className="h-3.5 w-3.5 text-gold" /> : <Bell className="h-3.5 w-3.5 text-muted-foreground" />)}</span>{r.method && <div className="pl-8 text-xs text-gold/80">{r.method}</div>}</td>
                     <td className="px-2"><div className="flex items-center gap-1">{r.inputs.map((l) => <span key={l.item.id} title={`${l.qty} × ${l.item.name}`} className="relative mr-1 inline-flex shrink-0"><img src={iconUrl(l.item.icon)} className="h-7 w-7 object-contain" alt="" />{l.qty > 1 && <span className="absolute -bottom-1 -right-1 rounded bg-muted px-1 font-mono text-[10px]">{l.qty}</span>}</span>)}<ArrowRight className="mx-1 h-3 w-3 text-muted-foreground" />{r.outputs.map((l) => <span key={l.item.id} title={`${l.qty} × ${l.item.name}`} className="relative mr-1 inline-flex shrink-0"><img src={iconUrl(l.item.icon)} className="h-7 w-7 object-contain" alt="" />{l.qty > 1 && <span className="absolute -bottom-1 -right-1 rounded bg-muted px-1 font-mono text-[10px]">{l.qty}</span>}</span>)}</div></td>
                     <td className="px-2 text-right font-mono">{fmt(r.cost + r.extraGp)}</td>
@@ -195,8 +195,8 @@ function AlertEditor({ value, hit, onSave }: { value: RecipeAlert | undefined; h
       <label className="flex items-center gap-1.5">profit ≥ <input inputMode="numeric" value={p} onChange={(e) => setP(e.target.value)} placeholder="gp" className={input} /></label>
       <span>and</span>
       <label className="flex items-center gap-1.5">ROI ≥ <input inputMode="decimal" value={roi} onChange={(e) => setRoi(e.target.value)} placeholder="%" className={input} /></label>
-      <Button onClick={save} className="rounded-md bg-gold/15 px-3 py-1 font-medium text-gold hover:bg-gold/25">Save alert</Button>
-      {value && <Button onClick={() => { setP(""); setRoi(""); onSave(null); toast("Alert removed"); }} className="hover:text-foreground">Remove</Button>}
+      <Button variant="ghost" onClick={save} className="rounded-md bg-gold/15 px-3 py-1 font-medium text-gold hover:bg-gold/25">Save alert</Button>
+      {value && <Button variant="ghost" onClick={() => { setP(""); setRoi(""); onSave(null); toast("Alert removed"); }} className="hover:text-foreground">Remove</Button>}
       {value && <span className={hit ? "text-up" : ""}>{hit ? "● Threshold met" : "Waiting for threshold"}</span>}
     </div>
   );
