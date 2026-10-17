@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Decanting table: daily volumes and default volume-adjusted profit ranking
 - [x] Recipe profit/ROI threshold alerts
 - [x] Save favorite recipes (persist across visits)
 
