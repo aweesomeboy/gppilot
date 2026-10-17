@@ -109,8 +109,8 @@ function Recipes() {
         ))}
       </div>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full text-sm">
-          <thead className="border-b-2 border-gold/60 text-xs text-muted-foreground">
+        <table className="w-full min-w-[820px] text-sm">
+          <thead className="whitespace-nowrap border-b-2 border-gold/60 text-xs text-muted-foreground">
             <tr><th className="w-8" /><th className="w-8" /><th className="px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th><th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
           </thead>
           <tbody>
@@ -130,7 +130,8 @@ function Recipes() {
                     <td className="px-3 text-xs text-muted-foreground">{r.members ? "P2P" : "F2P"}</td>
                   </tr>
                   {isOpen && (
-                    <tr className="border-b border-border/60 bg-muted/20"><td colSpan={9} className="p-4">
+                    <tr className="border-b border-border/60 bg-muted/20"><td colSpan={9} className="p-0">
+                      <div className="sticky left-0 w-[calc(100vw-2rem-2px)] p-3 md:w-auto md:p-4">
                       <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1.5 rounded-lg border border-border bg-background/60 px-4 py-2.5 text-xs text-muted-foreground">
                         {r.skill && <span>Required level: <b className="text-foreground">{r.skill}</b></span>}
                         <span>Time per craft: <b className="text-foreground">{r.time ? r.time.toFixed(1) + "s" : "Instant (NPC/GE)"}</b></span>
@@ -142,6 +143,7 @@ function Recipes() {
                       <div className="grid gap-4 md:grid-cols-2">
                         <Panel title="Inputs" lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra!.label, fmt(r.extra!.gp) + " gp"] as [string, string]] : [])]} />
                         <Panel title="Outputs" lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ...(r.extra ? [[r.extra!.label, "-" + fmt(r.extra!.gp) + " gp"] as [string, string]] : []), ["Profit", fmt(r.profit) + " gp"]]} />
+                      </div>
                       </div>
                     </td></tr>
                   )}
