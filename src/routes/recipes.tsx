@@ -33,6 +33,8 @@ export const Route = createFileRoute("/recipes")({
 
 type Line = { item: MarketItem; qty: number; price: number };
 
+const num = (v: string) => (v.trim() === "" || isNaN(Number(v)) ? undefined : Number(v));
+
 function Recipes() {
   const { data } = useSuspenseQuery(marketQuery);
   const [q, setQ] = useState("");
@@ -46,16 +48,23 @@ function Recipes() {
   const [cat, setCat] = useState("All");
   const decanting = cat === "Decanting";
   const [decantSort, setDecantSort] = useState("best");
+  const [decantMinProfit, setDecantMinProfit] = useState("");
+  const [decantMinVol, setDecantMinVol] = useState("");
+  const [decantMaxVol, setDecantMaxVol] = useState("");
+  const decantFiltersOn = Boolean(decantMinProfit.trim() || decantMinVol.trim() || decantMaxVol.trim());
+  const clearDecantFilters = () => { setDecantMinProfit(""); setDecantMinVol(""); setDecantMaxVol(""); };
+  const decInput = "w-20 max-w-full rounded-md border border-input bg-card px-2 py-1 font-mono text-foreground outline-none focus:ring-2 focus:ring-ring";
+  const rankNote = decantSort === "profit" ? "profit per batch" : decantSort === "volume" ? "observed daily batch volume" : "volume-adjusted profit — net profit per batch × observed daily batches, limited by the quieter side";
   const prefs = useRecipePrefs();
   const cats = ["All", "★ Favorites", "Alerts", ...Array.from(new Set(RECIPES.map((r) => r.category)))];
 
-  const rows = useMemo(() => {
+  const { rows, matched } = useMemo(() => {
     const variants = [
       calcRecipes(data.items, false, false), calcRecipes(data.items, false, true),
       calcRecipes(data.items, true, false), calcRecipes(data.items, true, true),
     ];
     const byMode = variants.map((list) => new Map(list.map((r) => [r.name, r])));
-    return RECIPES.flatMap((recipe) => {
+    const found = RECIPES.flatMap((recipe) => {
       const mode = modes[recipe.name] ?? { buy: patient, sell: patient };
       const row = byMode[Number(mode.buy) * 2 + Number(mode.sell)]?.get(recipe.name);
       return row ? [row] : [];
@@ -64,7 +73,12 @@ function Recipes() {
       .filter((r) => cat === "All" || (cat === "★ Favorites" ? prefs.favs.includes(r.name) : cat === "Alerts" ? !!prefs.alerts[r.name] : r.category === cat))
       .filter((r) => !q || r.name.toLowerCase().includes(q.toLowerCase()))
       .sort((a, b) => decanting ? decantSort === "profit" ? b.profit - a.profit : decantSort === "volume" ? recipeVolume(b).batches - recipeVolume(a).batches : compareDecants(a, b) : b.profit - a.profit);
-  }, [data, q, patient, modes, cat, decanting, decantSort, prefs.favs, prefs.alerts]);
+    const f = { minProfit: num(decantMinProfit), minBatches: num(decantMinVol), maxBatches: num(decantMaxVol) };
+    return { rows: decanting ? found.filter((r) => matchesDecantFilters(r, f)) : found, matched: found.length };
+  }, [data, q, patient, modes, cat, decanting, decantSort, decantMinProfit, decantMinVol, decantMaxVol, prefs.favs, prefs.alerts]);
+
+  // Leading rows, with the profit and volume figures that put them in this order
+  const top = useMemo(() => rows.slice(0, 3).map((r) => ({ ...r, volume: recipeVolume(r) })), [rows]);
 
   // Toast when a recipe newly crosses its alert threshold (checked on every live price refresh)
   const prevHits = useRef<Set<string> | null>(null);
@@ -103,14 +117,18 @@ function Recipes() {
           <Button variant="ghost" key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
         ))}
       </div>
-      {decanting && <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-semibold">Decanting opportunities</h2><label className="flex items-center gap-2 text-xs text-muted-foreground">Sort by<select aria-label="Sort decanting" value={decantSort} onChange={(e) => setDecantSort(e.target.value)} className="rounded-md border border-input bg-card px-2 py-2 text-foreground"><option value="best">Best profit × volume</option><option value="profit">Profit per batch</option><option value="volume">Daily batch volume</option></select></label></div>}
+      {decanting && <div className="mb-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-lg font-semibold">Decanting opportunities</h2><label className="flex items-center gap-2 text-xs text-muted-foreground">Sort by<select aria-label="Sort decanting" value={decantSort} onChange={(e) => setDecantSort(e.target.value)} className="rounded-md border border-input bg-card px-2 py-2 text-foreground"><option value="best">Best profit × volume</option><option value="profit">Profit per batch</option><option value="volume">Daily batch volume</option></select></label></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground"><span className="flex items-center gap-1.5 font-semibold text-foreground"><SlidersHorizontal className="h-3.5 w-3.5 text-gold" />Filter</span><label className="flex items-center gap-1.5">Min profit <input aria-label="Minimum profit per batch" inputMode="numeric" value={decantMinProfit} onChange={(e) => setDecantMinProfit(e.target.value)} placeholder="gp" className={decInput} /> gp</label><label className="flex items-center gap-1.5">Batches / 24h <input aria-label="Minimum batches per 24 hours" inputMode="numeric" value={decantMinVol} onChange={(e) => setDecantMinVol(e.target.value)} placeholder="min" className={decInput} /> – <input aria-label="Maximum batches per 24 hours" inputMode="numeric" value={decantMaxVol} onChange={(e) => setDecantMaxVol(e.target.value)} placeholder="max" className={decInput} /></label>{decantFiltersOn && <Button variant="ghost" onClick={clearDecantFilters} className="hover:text-foreground">Clear</Button>}<span className="ml-auto whitespace-nowrap">{rows.length} of {matched} shown</span></div>
+        {top.length > 0 && <div className="rounded-lg border border-gold/30 bg-gold/5 px-3 py-2 text-xs"><span className="font-semibold text-foreground">Why these rank first</span><p className="mt-0.5 text-muted-foreground">Ranked by {rankNote}.</p><ol className="mt-1.5 flex flex-wrap gap-x-6 gap-y-1.5">{top.map((r, i) => <li key={r.name} className="min-w-0"><span className="text-gold">{i + 1}.</span> <b className="text-foreground">{r.name}</b> <span className="text-muted-foreground">profit</span> <b className="font-mono text-foreground">{signed(r.profit)} gp</b> <span className="text-muted-foreground">·</span> <b className="font-mono text-foreground">{fmt(r.volume.batches)}</b> <span className="text-muted-foreground">batches/24h</span> <span className="text-muted-foreground">·</span> <b className="font-mono text-gold">{fmt(r.volume.potential)} gp</b> <span className="text-muted-foreground">adjusted</span></li>)}</ol></div>}
+      </div>}
       <div className="[container-type:inline-size] overflow-x-auto rounded-lg border border-border bg-card">
         <table className="w-full min-w-[820px] text-sm">
           <thead className="sticky top-0 z-10 bg-card whitespace-nowrap border-b-2 border-gold/60 text-xs text-muted-foreground">
             <tr><th className="w-8" /><th className="w-8" /><th className="px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th>{decanting && <><th className="px-2 text-right font-medium">Input vol / 24h</th><th className="px-2 text-right font-medium">Output vol / 24h</th><th className="px-2 text-right font-medium" title="Positive net profit per batch × observed daily batch volume, limited by the quieter side. Not guaranteed earnings.">Volume-adjusted profit*</th></>}<th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
           </thead>
           <tbody>
-            {!rows.length && <tr><td colSpan={decanting ? 12 : 9} className="px-4 py-8 text-left text-muted-foreground">No recipes found.</td></tr>}
+            {!rows.length && <tr><td colSpan={decanting ? 12 : 9} className="px-4 py-8 text-left text-muted-foreground">{decanting && decantFiltersOn ? <>No decanting opportunity matches these filters. <Button variant="ghost" onClick={clearDecantFilters} className="text-gold underline">Clear filters</Button></> : "No recipes found."}</td></tr>}
             {rows.map((r) => {
               const isOpen = open === r.name, pos = r.profit >= 0;
               const volume = recipeVolume(r);
@@ -187,7 +205,6 @@ function Panel({ title, lines, verb, footer, patient, onToggle }: { title: strin
 function AlertEditor({ value, hit, onSave }: { value: RecipeAlert | undefined; hit: boolean; onSave: (a: RecipeAlert | null) => void }) {
   const [p, setP] = useState(value?.minProfit?.toString() ?? "");
   const [roi, setRoi] = useState(value?.minRoi?.toString() ?? "");
-  const num = (v: string) => (v.trim() === "" || isNaN(Number(v)) ? undefined : Number(v));
   const save = () => {
     const a = { minProfit: num(p), minRoi: num(roi) };
     onSave(a);
