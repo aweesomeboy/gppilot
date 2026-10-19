@@ -55,7 +55,7 @@ export const EXTRA_RECIPES: Recipe[] = [
   balls("Iron", "Iron bar", "15"), balls("Mithril", "Mithril bar", "55"), balls("Adamant", "Adamantite bar", "75"), balls("Rune", "Runite bar", "90"),
   dartTips("Mithril", "54"), dartTips("Adamant", "74"), dartTips("Rune", "89"),
   darts("Mithril", "52"), darts("Adamant", "67"), darts("Rune", "81"),
-  decant("Prayer potion", 3, 4), decant("Super restore", 3, 4), decant("Saradomin brew", 3, 4), decant("Stamina potion", 1, 4), decant("Super combat potion", 3, 4), decant("Ranging potion", 3, 4), decant("Prayer potion", 4, 3),
+  ...DECANTS,
   plankMake("Logs", "Plank", 70), plankMake("Oak logs", "Oak plank", 175), plankMake("Teak logs", "Teak plank", 350), plankMake("Mahogany logs", "Mahogany plank", 1050),
   sawmill("Oak logs", "Oak plank", 250), sawmill("Teak logs", "Teak plank", 500), sawmill("Mahogany logs", "Mahogany plank", 1500),
   tan("Green dragonhide", "Green dragon leather", 20), tan("Blue dragonhide", "Blue dragon leather", 20), tan("Red dragonhide", "Red dragon leather", 20), tan("Black dragonhide", "Black dragon leather", 20),
