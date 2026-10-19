@@ -14,7 +14,7 @@ describe("Decanting recipe coverage", () => {
     }
   });
   it("covers at least 60 distinct potions including the newer ones", () => {
-    const potions = new Set(decants.map((r) => r.name.match(/^Decanting (.+)\(\d\)/)?.[1]));
+    const potions = new Set(decants.map((r) => r.name.match(/^Decanting (.+)\(\d\) → /)?.[1]));
     expect(potions.size).toBeGreaterThanOrEqual(60);
     for (const newer of ["Ancient brew", "Armadyl brew", "Extended stamina potion", "Forgotten brew", "Super fishing potion", "Super hunter potion"]) {
       expect(potions.has(newer), newer).toBe(true);
@@ -28,9 +28,9 @@ describe("Decanting recipe coverage", () => {
   });
   it("keeps dose quantities consistent (doses preserved across the decant)", () => {
     for (const r of decants) {
-      const inDose = Number(r.inputs[0].name.match(/\((\d)\)$/)?.[1]);
-      const outDose = Number(r.outputs[0].name.match(/\((\d)\)$/)?.[1]);
-      expect(r.inputs[0].qty * inDose).toBe(r.outputs[0].qty * outDose);
+      const inDose = Number(r.inputs[0]?.name.match(/\((\d)\)$/)?.[1]);
+      const outDose = Number(r.outputs[0]?.name.match(/\((\d)\)$/)?.[1]);
+      expect((r.inputs[0]?.qty ?? 0) * inDose).toBe((r.outputs[0]?.qty ?? 0) * outDose);
     }
   });
   it("has no duplicate recipe names", () => {
