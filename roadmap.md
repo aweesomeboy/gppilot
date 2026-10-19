@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Decanting filters: minimum profit per batch and daily batch volume range
+- [ ] Decanting: show the profit and volume values behind the top-ranked opportunities
 - [x] Decanting table: daily volumes and default volume-adjusted profit ranking
 - [x] Recipe profit/ROI threshold alerts
 - [x] Save favorite recipes (persist across visits)
