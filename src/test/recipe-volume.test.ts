@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CalcLine } from "@/lib/recipe-calc";
-import { compareDecants, recipeVolume } from "@/lib/recipe-volume";
+import { compareDecants, matchesDecantFilters, recipeVolume } from "@/lib/recipe-volume";
 
 const line = (qty: number, highVol: number, lowVol: number): CalcLine => ({ qty, price: 100, item: { highVol, lowVol } as CalcLine["item"] });
 const decant = (profit: number, volume: number) => ({ profit, inputs: [line(4, volume, 0)], outputs: [line(3, volume, 0)] });
@@ -18,5 +18,24 @@ describe("Decanting opportunity ranking", () => {
   it("does not rank losses or zero-volume recipes as profitable opportunities", () => {
     expect(recipeVolume(decant(-50, 4000)).potential).toBe(0);
     expect(recipeVolume(decant(1000, 0)).potential).toBe(0);
+  });
+});
+
+describe("Decanting filters", () => {
+  const busy = decant(500, 400); // 4 per batch -> 100 batches / 24h
+
+  it("keeps rows at or above the minimum profit per batch", () => {
+    expect(matchesDecantFilters(decant(500, 400), { minProfit: 500 })).toBe(true);
+    expect(matchesDecantFilters(decant(499, 400), { minProfit: 500 })).toBe(false);
+  });
+  it("keeps rows inside the daily batch volume range", () => {
+    expect(recipeVolume(busy).batches).toBe(100);
+    expect(matchesDecantFilters(busy, { minBatches: 50, maxBatches: 100 })).toBe(true);
+    expect(matchesDecantFilters(busy, { minBatches: 101 })).toBe(false);
+    expect(matchesDecantFilters(busy, { maxBatches: 99 })).toBe(false);
+  });
+  it("applies profit and volume limits together, and no limits keeps everything", () => {
+    expect(matchesDecantFilters(busy, { minProfit: 500, minBatches: 101 })).toBe(false);
+    expect(matchesDecantFilters(busy, {})).toBe(true);
   });
 });
