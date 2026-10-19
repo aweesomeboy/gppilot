@@ -31,6 +31,19 @@ const decant = (pot: string, from: number, to: number): Recipe => {
   const doses = from * to; // lowest common batch
   return { name: `Decanting ${pot}(${from}) → (${to})`, category: "Decanting", skill: "Bob Barter (free)", time: 0, inputs: [{ name: `${pot}(${from})`, qty: doses / from }], outputs: [{ name: `${pot}(${to})`, qty: doses / to }] };
 };
+/** Every tradeable potion Bob Barter decants (per the wiki's Herblore/Decanting calculator list, plus newer potions). */
+const POTIONS: string[] = [
+  "Agility potion", "Ancient brew", "Anti-venom", "Anti-venom+", "Antidote+", "Antidote++", "Antifire potion", "Antipoison", "Armadyl brew", "Attack potion",
+  "Bastion potion", "Battlemage potion", "Combat potion", "Compost potion", "Defence potion", "Divine bastion potion", "Divine battlemage potion", "Divine magic potion", "Divine ranging potion", "Divine super attack potion",
+  "Divine super combat potion", "Divine super defence potion", "Divine super strength potion", "Energy potion", "Extended anti-venom+", "Extended antifire", "Extended stamina potion", "Extended super antifire", "Extreme energy potion", "Fishing potion",
+  "Forgotten brew", "Goading potion", "Guthix balance", "Guthix rest", "Hunter potion", "Magic potion", "Menaphite remedy", "Olive oil", "Prayer potion", "Prayer regeneration potion",
+  "Ranging potion", "Relicym's balm", "Restore potion", "Sacred oil", "Sanfew serum", "Saradomin brew", "Serum 207 ", "Stamina potion", "Strength potion", "Super antifire potion",
+  "Super attack", "Super combat potion", "Super defence", "Super energy", "Super fishing potion", "Super hunter potion", "Super restore", "Super strength", "Superantipoison", "Zamorak brew",
+];
+const DECANTS: Recipe[] = POTIONS
+  .flatMap((p) => [decant(p, 3, 4), decant(p, 4, 3)])
+  .concat([decant("Stamina potion", 1, 4), decant("Stamina potion", 4, 1), decant("Anti-venom+", 1, 4), decant("Anti-venom+", 4, 1)]);
+const plankMake = (log: string, plank: string, coins: number): Recipe => ({ name: `Plank Make: ${plank}`, category: "Plank Make", skill: "Magic 86 (Lunar)", time: 1.8, inputs: [{ name: log, qty: 1 }, { name: "Astral rune", qty: 2 }, { name: "Nature rune", qty: 1 }], outputs: [{ name: plank, qty: 1 }], extra: { label: "Spell coins", gp: coins } });
 const plankMake = (log: string, plank: string, coins: number): Recipe => ({ name: `Plank Make: ${plank}`, category: "Plank Make", skill: "Magic 86 (Lunar)", time: 1.8, inputs: [{ name: log, qty: 1 }, { name: "Astral rune", qty: 2 }, { name: "Nature rune", qty: 1 }], outputs: [{ name: plank, qty: 1 }], extra: { label: "Spell coins", gp: coins } });
 const sawmill = (log: string, plank: string, coins: number): Recipe => ({ name: `Sawmill: ${plank}`, category: "Plank Make", skill: "Sawmill operator", time: 0, inputs: [{ name: log, qty: 1 }], outputs: [{ name: plank, qty: 1 }], extra: { label: "Sawmill fee", gp: coins } });
 const tan = (hide: string, leather: string, coins: number): Recipe => ({ name: `Tanning ${leather}`, category: "Tanning", skill: "Tanner NPC", time: 0, inputs: [{ name: hide, qty: 1 }], outputs: [{ name: leather, qty: 1 }], extra: { label: "Tanning fee", gp: coins } });
