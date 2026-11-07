@@ -13,3 +13,4 @@
 - Size expanded recipe breakdowns to their table's scroll container so totals stay visible on narrow screens.
 - Keep decanting volume normalization and opportunity ranking in the browser-safe recipe-volume module; observed volume must not be presented as guaranteed fills or earnings.
 - Use the shared RecipeBatchPlanner on both recipe surfaces and scale shared calculator results per craft, preserving per-item tax rounding and keeping batch estimates separate from opportunity ranking and alerts.
+- Source crafting facts from the bundled Wiki-template snapshot refreshed with scripts/import-wiki-recipes.py; retain curated decants/sets as overlays, and keep structural recipe discovery independent of market valuation so missing quotes and conditional yields never imply free materials or guaranteed profit.

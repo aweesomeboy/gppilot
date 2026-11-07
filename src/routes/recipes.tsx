@@ -10,6 +10,7 @@ import { compareDecants, matchesDecantFilters, recipeVolume } from "@/lib/recipe
 import { calcRecipes } from "@/lib/recipe-calc";
 import { Button } from "@/components/ui/button";
 import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
+import { UnpricedRecipes } from "@/components/UnpricedRecipes";
 import type { MarketItem } from "@/lib/osrs.functions";
 
 export const Route = createFileRoute("/recipes")({
@@ -82,6 +83,12 @@ function Recipes() {
   // Leading rows, with the profit and volume figures that put them in this order
   const top = useMemo(() => rows.slice(0, 3).map((r) => ({ ...r, volume: recipeVolume(r) })), [rows]);
   const firstTop = top[0];
+  const unpriced = useMemo(() => {
+    const priced = new Set(calcRecipes(data.items, patient, patient).map((recipe) => recipe.name));
+    return RECIPES.filter((recipe) => !priced.has(recipe.name))
+      .filter((recipe) => cat === "All" || (cat === "★ Favorites" ? prefs.favs.includes(recipe.name) : cat === "Alerts" ? Boolean(prefs.alerts[recipe.name]) : recipe.category === cat))
+      .filter((recipe) => !q || recipe.name.toLowerCase().includes(q.toLowerCase()));
+  }, [data.items, patient, cat, q, prefs.favs, prefs.alerts]);
   const topLoses = firstTop != null && firstTop.profit <= 0;
 
   // Toast when a recipe newly crosses its alert threshold (checked on every live price refresh)
@@ -159,11 +166,13 @@ function Recipes() {
                       <div className="sticky left-0 box-border w-[100cqw] min-w-0 p-3 md:p-4">
                       <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 px-1 py-2.5 [&>span]:min-w-0 [&>span]:break-words text-xs text-muted-foreground">
                         {r.skill && <span>Required level: <b className="text-foreground">{r.skill}</b></span>}
-                        <span>Time per craft: <b className="text-foreground">{r.time ? r.time.toFixed(1) + "s" : "Instant (NPC/GE)"}</b></span>
+                        <span>Time per craft: <b className="text-foreground">{r.time == null ? "Unknown / batch-dependent" : r.time ? r.time.toFixed(1) + "s" : "Instant (NPC/GE)"}</b></span>
                         <span>Profit per hour: <b className={`font-mono ${pos ? "text-up" : "text-down"}`}>{r.time ? signed(r.profit / r.time * 3600) + " gp" : "— volume-limited"}</b></span>
                         {r.tools?.length ? <span>Tools: <b className="text-foreground">{r.tools.join(", ")}</b></span> : null}
                         {r.extra && <span>{r.extra.label}: <b className="text-foreground">{fmt(r.extra.gp)} gp per craft</b></span>}
                       </div>
+                      {r.notes && <p className="mb-3 text-xs text-muted-foreground">{r.notes}</p>}
+                      {r.source && <a href={r.source} target="_blank" rel="noreferrer" className="mb-3 inline-block text-xs text-gold">OSRS Wiki recipe ↗</a>}
                       <AlertEditor value={prefs.alerts[r.name]} hit={r.hit} onSave={(a) => prefs.setAlert(r.name, a)} />
                       {r.category === "Decanting" ? <><DecantBreakdown inputs={r.inputs} outputs={r.outputs} buy={mode.buy} sell={mode.sell} onBuy={() => toggleMode(r.name, "buy")} onSell={() => toggleMode(r.name, "sell")} /><dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs"><dt className="text-muted-foreground">Total input cost</dt><dd className="text-right font-mono">{fmt(r.cost)} gp</dd><dt className="text-muted-foreground">Total output value</dt><dd className="text-right font-mono">{fmt(r.value)} gp</dd><dt className="text-muted-foreground">GE tax (2%)</dt><dd className="text-right font-mono">−{fmt(r.tax)} gp</dd><dt className="font-semibold">Net profit / batch</dt><dd className={`text-right font-mono font-semibold ${pos ? "text-up" : "text-down"}`}>{signed(r.profit)} gp</dd></dl></> : <div className="grid gap-4 md:grid-cols-2">
                         <Panel title="Inputs" patient={mode.buy} onToggle={() => toggleMode(r.name, "buy")} lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra.label, fmt(r.extra.gp) + " gp"] as [string, string]] : [])]} />
@@ -180,6 +189,8 @@ function Recipes() {
         </table>
       </div>
       {decanting && <p className="mt-2 text-xs text-muted-foreground">*Net profit × observed 24h batch volume, limited by the quieter side. Market activity estimate, not guaranteed fills or earnings.</p>}
+      <UnpricedRecipes recipes={unpriced} items={data.items} />
+      <p className="mt-4 text-xs text-muted-foreground">Recipe data: <a href="https://oldschool.runescape.wiki" target="_blank" rel="noreferrer" className="text-gold">OSRS Wiki</a> · <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noreferrer" className="text-gold">CC BY-NC-SA 3.0</a>. Current catalogue scans GE-listed item pages; some special or conditional methods may require checking the linked Wiki page.</p>
     </main>
   );
 }
