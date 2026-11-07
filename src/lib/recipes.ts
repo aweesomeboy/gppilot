@@ -90,7 +90,7 @@ const SMELT: Recipe[] = BARS.flatMap(([b, ore, coal, lvl]) => [
 ]);
 const FLETCH: Recipe[] = [
   { name: "Fletching Atlatl dart tips", category: "Fletching", method: "Knife", skill: "Fletching 74", time: 1.8, tools: ["Knife"], inputs: [{ name: "Broken antler", qty: 1 }], outputs: [{ name: "Atlatl dart tips", qty: 100 }] },
-  { name: "Fletching Atlatl darts", category: "Fletching", skill: "Fletching 74", time: 1.8, inputs: [{ name: "Atlatl dart tips", qty: 15 }, { name: "Feather", qty: 15 }], outputs: [{ name: "Atlatl dart", qty: 15 }] },
+  { name: "Fletching Atlatl darts", category: "Fletching", skill: "Fletching 74", time: 1.2, inputs: [{ name: "Atlatl dart tips", qty: 20 }, { name: "Headless atlatl dart", qty: 20 }], outputs: [{ name: "Atlatl dart", qty: 20 }] },
   { name: "Fletching Headless arrows", category: "Fletching", skill: "Fletching 1", time: 1.8, inputs: [{ name: "Arrow shaft", qty: 15 }, { name: "Feather", qty: 15 }], outputs: [{ name: "Headless arrow", qty: 15 }] },
   ...([["Bronze", 1], ["Iron", 15], ["Steel", 30], ["Mithril", 45], ["Adamant", 60], ["Rune", 75], ["Amethyst", 82], ["Dragon", 90]] as [string, number][]).map(([m, l]) => ({ name: `Fletching ${m} arrows`, category: "Fletching", skill: `Fletching ${l}`, time: 1.8, inputs: [{ name: `${m} arrowtips`, qty: 15 }, { name: "Headless arrow", qty: 15 }], outputs: [{ name: `${m} arrow`, qty: 15 }] })),
   ...([["Oak", "Oak logs", 25], ["Willow", "Willow logs", 40], ["Maple", "Maple logs", 55], ["Yew", "Yew logs", 70], ["Magic", "Magic logs", 85]] as [string, string, number][]).flatMap(([w, log, l]) => [
