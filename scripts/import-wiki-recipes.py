@@ -84,7 +84,7 @@ def main():
                 if not valid or not inputs or not outputs:
                     skipped += 1
                     continue
-                skills = [f"{plain(fields[f'skill{i}'])} {plain(fields.get(f'skill{i}lvl', ''))}".strip() for i in range(1, 8) if f"skill{i}" in fields]
+                skills = [f"{plain(fields[f'skill{i}'])} {plain(fields.get(f'skill{i}lvl', ''))}".strip() for i in range(1, 8) if plain(fields.get(f"skill{i}", ""))]
                 method = plain(fields.get("facilities", ""))
                 subtitle = plain(fields.get("output1subtxt", ""))
                 conditions = [plain(value) for key, value in fields.items() if key in ("notes", "ticksnote") or key.endswith(("quantitynote", "itemnote"))]
