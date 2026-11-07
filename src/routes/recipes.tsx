@@ -9,6 +9,7 @@ import { RECIPES } from "@/lib/recipes";
 import { compareDecants, matchesDecantFilters, recipeVolume } from "@/lib/recipe-volume";
 import { calcRecipes } from "@/lib/recipe-calc";
 import { Button } from "@/components/ui/button";
+import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
 import type { MarketItem } from "@/lib/osrs.functions";
 
 export const Route = createFileRoute("/recipes")({
@@ -39,6 +40,7 @@ function Recipes() {
   const { data } = useSuspenseQuery(marketQuery);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [batchSizes, setBatchSizes] = useState<Record<string, string>>({});
   const [patient, setPatient] = useState(false);
   const [modes, setModes] = useState<Record<string, { buy: boolean; sell: boolean }>>({});
   const toggleMode = (name: string, side: "buy" | "sell") => setModes((prev) => {
@@ -167,6 +169,7 @@ function Recipes() {
                         <Panel title="Inputs" patient={mode.buy} onToggle={() => toggleMode(r.name, "buy")} lines={r.inputs} verb="Buy" footer={[["Total Input Cost", fmt(r.cost) + " gp"], ...(r.extra ? [[r.extra.label, fmt(r.extra.gp) + " gp"] as [string, string]] : [])]} />
                         <Panel title="Outputs" patient={mode.sell} onToggle={() => toggleMode(r.name, "sell")} lines={r.outputs} verb="Sell" footer={[["Total Output Value", fmt(r.value) + " gp"], ["Total Input Cost", "-" + fmt(r.cost) + " gp"], ["GE Tax (2%)", "-" + fmt(r.tax) + " gp"], ...(r.extra ? [[r.extra.label, "-" + fmt(r.extra.gp) + " gp"] as [string, string]] : []), ["Profit", fmt(r.profit) + " gp"]]} />
                       </div>}
+                      <RecipeBatchPlanner recipe={r} size={batchSizes[r.name] ?? "1"} onSizeChange={(size) => setBatchSizes((prev) => ({ ...prev, [r.name]: size }))} />
                       </div>
                     </td></tr>
                   )}

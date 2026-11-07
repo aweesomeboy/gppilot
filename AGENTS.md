@@ -12,3 +12,4 @@
 - Calculate recipe-page totals through the shared recipe calculator so independent buy/sell modes use the same pricing and tax rules as item pages.
 - Size expanded recipe breakdowns to their table's scroll container so totals stay visible on narrow screens.
 - Keep decanting volume normalization and opportunity ranking in the browser-safe recipe-volume module; observed volume must not be presented as guaranteed fills or earnings.
+- Use the shared RecipeBatchPlanner on both recipe surfaces and scale shared calculator results per craft, preserving per-item tax rounding and keeping batch estimates separate from opportunity ranking and alerts.
