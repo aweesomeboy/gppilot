@@ -8,4 +8,10 @@ describe("Atlatl darts ingredients", () => {
       "Atlatl dart tips", "Headless atlatl dart",
     ]);
   });
+  it("makes 20 darts from 20 of each ingredient in 1.2 seconds", () => {
+    const recipe = RECIPES.find((r) => r.name === "Fletching Atlatl darts");
+    expect(recipe?.inputs.map((line) => line.qty)).toEqual([20, 20]);
+    expect(recipe?.outputs).toEqual([{ name: "Atlatl dart", qty: 20 }]);
+    expect(recipe?.time).toBe(1.2);
+  });
 });
