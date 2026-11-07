@@ -8,6 +8,7 @@ import { allMetrics, fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/os
 import { getTimeseries } from "@/lib/osrs.functions";
 import { calcRecipes, type CalcLine } from "@/lib/recipe-calc";
 import { Confidence, Momentum } from "@/components/Indicators";
+import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
 
 type Step = "5m" | "1h" | "6h" | "24h";
 type Range = "Live" | "1W" | "1M" | "6M" | "1Y" | "5Y" | "All";
@@ -235,6 +236,7 @@ function RecipesUsing({ name }: { name: string }) {
   const [pBuy, setPBuy] = useState(true);
   const [pSell, setPSell] = useState(true);
   const [open, setOpen] = useState<string | null>(null);
+  const [batchSizes, setBatchSizes] = useState<Record<string, string>>({});
   const [fav, setFav] = useState<Set<string>>(new Set());
   const [asc, setAsc] = useState(false);
   const key = name.toLowerCase();
@@ -249,7 +251,7 @@ function RecipesUsing({ name }: { name: string }) {
   return (
     <section className="mt-8">
       <h2 className="mb-3 font-display text-xl font-bold">Recipes Using {name}</h2>
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
+      <div className="[container-type:inline-size] overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full min-w-[900px] text-sm">
           <thead className="border-b-2 border-gold/70 bg-muted/40 text-left">
             <tr>
@@ -288,7 +290,8 @@ function RecipesUsing({ name }: { name: string }) {
                   </tr>
                   {isOpen && (
                     <tr className="border-b border-border/60 bg-background/40">
-                      <td colSpan={12} className="p-4">
+                      <td colSpan={12} className="p-0">
+                        <div className="sticky left-0 box-border w-[100cqw] min-w-0 p-3 md:p-4">
                         <div className="grid gap-4 md:grid-cols-2">
                           <Panel title="Inputs" toggle={pBuy ? "Patient Buy" : "Instant Buy"} onToggle={() => setPBuy((v) => !v)}>
                             {r.inputs.map((l) => <LineRow key={l.item.id} l={l} verb="Buy" />)}
@@ -303,6 +306,8 @@ function RecipesUsing({ name }: { name: string }) {
                               ...(r.extraGp ? [[`${r.extra!.label}:`, `-${fmt(r.extraGp)} gp`] as [string, string]] : []),
                             ]} profit={r.profit} />
                           </Panel>
+                        </div>
+                        <RecipeBatchPlanner recipe={r} size={batchSizes[r.name] ?? "1"} onSizeChange={(size) => setBatchSizes((prev) => ({ ...prev, [r.name]: size }))} />
                         </div>
                       </td>
                     </tr>
