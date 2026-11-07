@@ -34,7 +34,7 @@ export function byNameMap(items: MarketItem[]) {
 /** patientBuy: buy at low (offer). patientSell: sell at high. */
 export function calcRecipes(items: MarketItem[], patientBuy: boolean, patientSell: boolean, filter?: (r: Recipe) => boolean): CalcRecipe[] {
   const byName = byNameMap(items);
-  return RECIPES.filter((r) => !filter || filter(r)).flatMap((r) => {
+  return RECIPES.filter((r) => !r.conditional && (!filter || filter(r))).flatMap((r) => {
     const res = (list: Recipe["inputs"], buy: boolean) => list.map((l) => {
       const item = byName.get(l.name.toLowerCase());
       if (!item) return null;
@@ -49,6 +49,6 @@ export function calcRecipes(items: MarketItem[], patientBuy: boolean, patientSel
     const tax = outputs.reduce((s, l) => s + geTax(l.price) * l.qty, 0);
     const extraGp = r.extra?.gp ?? 0;
     const profit = value - cost - tax - extraGp;
-    return [{ ...r, inputs, outputs, cost, value, tax, profit, extraGp, roi: (profit / Math.max(1, cost + extraGp)) * 100, members: [...inputs, ...outputs].some((l) => l.item.members) }];
+    return [{ ...r, inputs, outputs, cost, value, tax, profit, extraGp, roi: (profit / Math.max(1, cost + extraGp)) * 100, members: r.members ?? [...inputs, ...outputs].some((l) => l.item.members) }];
   });
 }

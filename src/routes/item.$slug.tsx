@@ -9,6 +9,8 @@ import { getTimeseries } from "@/lib/osrs.functions";
 import { calcRecipes, type CalcLine } from "@/lib/recipe-calc";
 import { Confidence, Momentum } from "@/components/Indicators";
 import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
+import { UnpricedRecipes } from "@/components/UnpricedRecipes";
+import { recipesForItem } from "@/lib/recipes";
 
 type Step = "5m" | "1h" | "6h" | "24h";
 type Range = "Live" | "1W" | "1M" | "6M" | "1Y" | "5Y" | "All";
@@ -245,13 +247,16 @@ function RecipesUsing({ name }: { name: string }) {
       .sort((a, b) => (asc ? a.profit - b.profit : b.profit - a.profit)),
     [data, key, pBuy, pSell, asc],
   );
-  if (!rows.length) return null;
+  const related = useMemo(() => recipesForItem(name), [name]);
+  const pricedNames = new Set(rows.map((recipe) => recipe.name));
+  const unpriced = related.filter((recipe) => !pricedNames.has(recipe.name));
   const skillBadges = (s?: string) => (s ?? "").split(" + ").map((x) => x.match(/^([A-Za-z]+) (\d+)$/)).filter(Boolean) as RegExpMatchArray[];
 
   return (
     <section className="mt-8">
-      <h2 className="mb-3 font-display text-xl font-bold">Recipes Using {name}</h2>
-      <div className="[container-type:inline-size] overflow-x-auto rounded-xl border border-border bg-card">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-xl font-bold">Recipes Using {name}</h2><a href={`https://oldschool.runescape.wiki/w/${encodeURIComponent(name.replaceAll(" ", "_"))}#Creation`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-gold">OSRS Wiki <ExternalLink className="h-3 w-3" /></a></div>
+      {!related.length && <p className="text-sm text-muted-foreground">No crafting recipe recorded in the current catalogue.</p>}
+      {rows.length > 0 && <div className="[container-type:inline-size] overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full min-w-[900px] text-sm">
           <thead className="border-b-2 border-gold/70 bg-muted/40 text-left">
             <tr>
@@ -264,7 +269,8 @@ function RecipesUsing({ name }: { name: string }) {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const isOpen = open === r.name, main = r.outputs[0]!.item;
+              const isOpen = open === r.name, main = r.outputs[0]?.item;
+              if (!main) return null;
               return (
                 <Fragment key={r.name}>
                   <tr className="cursor-pointer border-b border-border/60 odd:bg-muted/10 hover:bg-muted/30" onClick={() => setOpen(isOpen ? null : r.name)}>
@@ -292,6 +298,8 @@ function RecipesUsing({ name }: { name: string }) {
                     <tr className="border-b border-border/60 bg-background/40">
                       <td colSpan={12} className="p-0">
                         <div className="sticky left-0 box-border w-[100cqw] min-w-0 p-3 md:p-4">
+                        {r.notes && <p className="mb-3 text-xs text-muted-foreground">{r.notes}</p>}
+                        {r.source && <a href={r.source} target="_blank" rel="noreferrer" className="mb-3 inline-flex items-center gap-1 text-xs text-gold">OSRS Wiki recipe <ExternalLink className="h-3 w-3" /></a>}
                         <div className="grid gap-4 md:grid-cols-2">
                           <Panel title="Inputs" toggle={pBuy ? "Patient Buy" : "Instant Buy"} onToggle={() => setPBuy((v) => !v)}>
                             {r.inputs.map((l) => <LineRow key={l.item.id} l={l} verb="Buy" />)}
@@ -317,7 +325,8 @@ function RecipesUsing({ name }: { name: string }) {
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
+      <UnpricedRecipes recipes={unpriced} items={data.items} />
     </section>
   );
 }

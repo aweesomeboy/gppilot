@@ -1,3 +1,5 @@
+import wikiSnapshot from "./wiki-recipes.json";
+
 export type Recipe = {
   name: string;
   category: string;
@@ -13,6 +15,11 @@ export type Recipe = {
   outputs: { name: string; qty: number }[];
   /** Non-GE costs such as coins paid to NPCs or spell casting fees, per craft. */
   extra?: { label: string; gp: number };
+  source?: string;
+  notes?: string;
+  members?: boolean;
+  /** Conditional output must not enter deterministic profit rankings or alerts. */
+  conditional?: boolean;
 };
 
 const unf = (herb: string, lvl: string): Recipe => ({
@@ -115,7 +122,7 @@ const MORE: Recipe[] = [
   { name: "Cooking Dark crab", category: "Cooking", skill: "Cooking 90", time: 1.8, inputs: [{ name: "Raw dark crab", qty: 1 }], outputs: [{ name: "Dark crab", qty: 1 }] },
 ];
 
-export const RECIPES: Recipe[] = [
+const LEGACY_RECIPES: Recipe[] = [
   ...EXTRA_RECIPES.filter((r) => !/^Smelting (Steel|Runite) bar$|^Smithing (Mithril|Adamant|Rune) dart tips$/.test(r.name)),
   ...SMITHING, ...LIMBS, ...SMELT, ...FLETCH, ...MORE,
   { name: "Making Gilded dragonhide set", category: "Sets", time: 0, inputs: [{ name: "Gilded d'hide body", qty: 1 }, { name: "Gilded d'hide chaps", qty: 1 }, { name: "Gilded d'hide vambraces", qty: 1 }], outputs: [{ name: "Gilded dragonhide set", qty: 1 }] },
@@ -137,3 +144,45 @@ export const RECIPES: Recipe[] = [
   { name: "Cooking Anglerfish", category: "Cooking", skill: "Cooking 84", time: 1.8, inputs: [{ name: "Raw anglerfish", qty: 1 }], outputs: [{ name: "Anglerfish", qty: 1 }] },
   { name: "Cooking Karambwan", category: "Cooking", skill: "Cooking 30", time: 1.8, inputs: [{ name: "Raw karambwan", qty: 1 }], outputs: [{ name: "Cooked karambwan", qty: 1 }] },
 ];
+
+const lineKey = (lines: Recipe["inputs"]) => lines.map((line) => `${line.name.toLowerCase()}:${line.qty}`).sort().join("|");
+const methodKey = (method?: string) => (method ?? "").toLowerCase().replace("normal furnace", "furnace").replace("superheat item", "superheat");
+const importedRecipes: Recipe[] = wikiSnapshot.recipes.map((raw) => {
+  const recipe: Recipe = { ...raw };
+  // Keep established labels where the method and output match, but take facts
+  // from the Wiki, never the old ingredient/level arithmetic.
+  const candidates = LEGACY_RECIPES.filter((old) => old.category !== "Decanting" && old.category !== "Sets" && lineKey(old.outputs) === lineKey(recipe.outputs));
+  const legacy = candidates.find((old) => methodKey(old.method) === methodKey(recipe.method))
+    ?? candidates.find((old) => lineKey(old.inputs) === lineKey(recipe.inputs) && !recipe.method);
+  if (legacy) recipe.name = legacy.name;
+  if (recipe.outputs[0]?.name === "Atlatl dart tips") recipe.name = "Fletching Atlatl dart tips";
+  if (recipe.outputs[0]?.name === "Atlatl dart") recipe.name = "Fletching Atlatl darts";
+  if (recipe.method === "Blast Furnace") {
+    // Explicit estimate: official worlds cost 20 gp/s at 1.2 s per bar.
+    recipe.category = "Blast Furnace";
+    recipe.time = 1.2;
+    recipe.extra = { label: "Blast Furnace fee (estimated)", gp: 24 };
+    recipe.notes = `${recipe.notes ? recipe.notes + " · " : ""}Official-world estimate at 3,000 bars/hour; below Smithing 60 add 2,500 gp per 10 minutes. Start The Giant Dwarf.`;
+    const level = Number(recipe.skill?.match(/Smithing (\d+)/)?.[1]);
+    if (level < 60) recipe.extra.gp = 29;
+  }
+  return recipe;
+});
+
+const labels = new Set<string>();
+export const RECIPES: Recipe[] = [
+  ...LEGACY_RECIPES.filter((recipe) => recipe.category === "Decanting" || recipe.category === "Sets").map((recipe) => ({ ...recipe, source: `https://oldschool.runescape.wiki/w/${encodeURIComponent(recipe.category === "Decanting" ? "Bob_Barter_(herbs)" : recipe.outputs[0]?.name.replaceAll(" ", "_") ?? "Item_sets")}` })),
+  ...importedRecipes,
+].map((recipe) => {
+  let name = recipe.name;
+  let variant = 2;
+  while (labels.has(name)) name = `${recipe.name} — variant ${variant++}`;
+  labels.add(name);
+  return { ...recipe, name };
+});
+
+/** Structural discovery is independent of whether any current GE quote exists. */
+export function recipesForItem(name: string) {
+  const key = name.toLowerCase();
+  return RECIPES.filter((recipe) => [...recipe.inputs, ...recipe.outputs].some((line) => line.name.toLowerCase() === key));
+}

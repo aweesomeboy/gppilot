@@ -1,4 +1,6 @@
 # Roadmap
+- [x] Replace legacy crafting facts with audited Wiki-template data; correct verified errors
+- [x] Expand item recipe coverage across GE-listed pages and show unpriced/conditional recipes; link to Wiki for special methods outside the snapshot
 - [x] Recipe batch planner: selectable batch size, materials, processing time, and expected profit on recipe and item pages
 - [x] Decanting filters: minimum profit per batch and daily batch volume range
 - [x] Decanting: show the profit and volume values behind the top-ranked opportunities
