@@ -77,11 +77,11 @@ def main():
                             valid = False
                         elif prefix == "mat" and raw_name == "Coins":
                             coins += qty
-                        elif canonical:
-                            target.append({"name": canonical, "qty": qty})
+                        elif raw_name and not any(char in raw_name for char in "{}|"):
+                            target.append({"name": canonical or raw_name, "qty": qty})
                         else:
                             valid = False
-                if not valid or not inputs or not outputs:
+                if not valid or not inputs or not outputs or not any(line["name"].lower() in names for line in inputs + outputs):
                     skipped += 1
                     continue
                 skills = [f"{plain(fields[f'skill{i}'])} {plain(fields.get(f'skill{i}lvl', ''))}".strip() for i in range(1, 8) if plain(fields.get(f"skill{i}", ""))]
