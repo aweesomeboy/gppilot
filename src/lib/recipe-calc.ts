@@ -7,6 +7,21 @@ export type CalcRecipe = Omit<Recipe, "inputs" | "outputs"> & {
   inputs: CalcLine[]; outputs: CalcLine[]; cost: number; value: number; tax: number; profit: number; extraGp: number; roi: number; members: boolean;
 };
 
+/** Scale a priced craft without reapplying tax rounding or caps to a bulk sale. */
+export function calcRecipeBatch(recipe: CalcRecipe, crafts: number) {
+  if (!Number.isSafeInteger(crafts) || crafts < 1) throw new RangeError("Batch size must be a positive whole number.");
+  return {
+    inputs: recipe.inputs.map((line) => ({ ...line, qty: line.qty * crafts })),
+    outputs: recipe.outputs.map((line) => ({ ...line, qty: line.qty * crafts })),
+    cost: recipe.cost * crafts,
+    value: recipe.value * crafts,
+    tax: recipe.tax * crafts,
+    extraGp: recipe.extraGp * crafts,
+    profit: recipe.profit * crafts,
+    seconds: recipe.time == null ? null : recipe.time * crafts,
+  };
+}
+
 export function byNameMap(items: MarketItem[]) {
   const m = new Map<string, MarketItem>();
   for (const i of items) {

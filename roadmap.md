@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Recipe batch planner: selectable batch size, materials, processing time, and expected profit on recipe and item pages
 - [x] Decanting filters: minimum profit per batch and daily batch volume range
 - [x] Decanting: show the profit and volume values behind the top-ranked opportunities
 - [x] Decanting table: daily volumes and default volume-adjusted profit ranking
