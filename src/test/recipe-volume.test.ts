@@ -34,6 +34,14 @@ describe("Decanting filters", () => {
     expect(matchesDecantFilters(busy, { minBatches: 101 })).toBe(false);
     expect(matchesDecantFilters(busy, { maxBatches: 99 })).toBe(false);
   });
+  it("keeps rows at or below the maximum profit per batch", () => {
+    expect(matchesDecantFilters(decant(500, 400), { maxProfit: 500 })).toBe(true);
+    expect(matchesDecantFilters(decant(501, 400), { maxProfit: 500 })).toBe(false);
+    expect(matchesDecantFilters(decant(1, 400), { maxProfit: 0 })).toBe(false);
+    expect(matchesDecantFilters(decant(0, 400), { maxProfit: 0 })).toBe(true);
+    expect(matchesDecantFilters(busy, { minProfit: 400, maxProfit: 500, minBatches: 100, maxBatches: 100 })).toBe(true);
+    expect(matchesDecantFilters(busy, { minProfit: 501, maxProfit: 500 })).toBe(false);
+  });
   it("applies profit and volume limits together, and no limits keeps everything", () => {
     expect(matchesDecantFilters(busy, { minProfit: 500, minBatches: 101 })).toBe(false);
     expect(matchesDecantFilters(busy, {})).toBe(true);

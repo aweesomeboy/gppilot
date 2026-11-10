@@ -14,11 +14,12 @@ export function compareDecants(a: Pick<CalcRecipe, "inputs" | "outputs" | "profi
   return recipeVolume(b).potential - recipeVolume(a).potential || b.profit - a.profit;
 }
 
-export type DecantFilters = { minProfit?: number | undefined; minBatches?: number | undefined; maxBatches?: number | undefined };
+export type DecantFilters = { minProfit?: number | undefined; maxProfit?: number | undefined; minBatches?: number | undefined; maxBatches?: number | undefined };
 
-/** Keeps rows at or above a net profit per batch and inside an observed daily batch-volume range. */
+/** Keeps rows inside inclusive net profit per batch and observed daily batch-volume ranges. */
 export function matchesDecantFilters(recipe: Pick<CalcRecipe, "inputs" | "outputs" | "profit">, f: DecantFilters) {
   if (f.minProfit != null && recipe.profit < f.minProfit) return false;
+  if (f.maxProfit != null && recipe.profit > f.maxProfit) return false;
   const { batches } = recipeVolume(recipe);
   if (f.minBatches != null && batches < f.minBatches) return false;
   if (f.maxBatches != null && batches > f.maxBatches) return false;
