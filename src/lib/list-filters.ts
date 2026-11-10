@@ -9,12 +9,12 @@ export function rangeBound(value: string | undefined) {
 }
 
 /** Unknown values cannot satisfy an active range; bounds are inclusive. */
-export function matchesRanges(values: Record<string, number | null | undefined>, ranges: ListFilters["ranges"]) {
+export function matchesRanges(values: Record<string, unknown>, ranges: ListFilters["ranges"]) {
   return Object.entries(ranges).every(([key, range]) => {
     const min = rangeBound(range.min), max = rangeBound(range.max);
     if (min == null && max == null) return true;
     const value = values[key];
-    return value != null && Number.isFinite(value) && (min == null || value >= min) && (max == null || value <= max);
+    return typeof value === "number" && Number.isFinite(value) && (min == null || value >= min) && (max == null || value <= max);
   });
 }
 
@@ -25,6 +25,6 @@ export function matchesMembership(members: boolean, choice: string) {
 export function recipeSkills(skill: string | undefined) {
   return (skill ?? "").split(" + ").flatMap((part) => {
     const match = part.match(/^([A-Za-z]+) (\d+)/);
-    return match ? [{ name: match[1], level: Number(match[2]) }] : [];
+    return match?.[1] && match[2] ? [{ name: match[1], level: Number(match[2]) }] : [];
   });
 }
