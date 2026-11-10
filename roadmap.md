@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Add practical GE Tracker filters and verify combined filtering/reset
+- [ ] Add recipe filters across all categories, retaining decant volume controls
 - [x] Replace legacy crafting facts with audited Wiki-template data; correct verified errors
 - [x] Expand item recipe coverage across GE-listed pages and show unpriced/conditional recipes; link to Wiki for special methods outside the snapshot
 - [x] Recipe batch planner: selectable batch size, materials, processing time, and expected profit on recipe and item pages
