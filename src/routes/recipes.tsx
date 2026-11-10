@@ -10,7 +10,7 @@ import { compareDecants, matchesDecantFilters, recipeVolume } from "@/lib/recipe
 import { calcRecipes } from "@/lib/recipe-calc";
 import { Button } from "@/components/ui/button";
 import { ListFilters } from "@/components/ListFilters";
-import { emptyFilters, matchesMembership, matchesRanges, recipeSkills } from "@/lib/list-filters";
+import { emptyFilters, matchesMembership, matchesRanges, rangeBound, recipeSkills } from "@/lib/list-filters";
 import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
 import { UnpricedRecipes } from "@/components/UnpricedRecipes";
 import type { MarketItem } from "@/lib/osrs.functions";
@@ -97,10 +97,20 @@ function Recipes() {
   const firstTop = top[0];
   const unpriced = useMemo(() => {
     const priced = new Set(calcRecipes(data.items, patient, patient).map((recipe) => recipe.name));
+    const byName = new Map(data.items.map((item) => [item.name.toLowerCase(), item]));
     return RECIPES.filter((recipe) => !priced.has(recipe.name))
+      .filter((recipe) => {
+        const skills = recipeSkills(recipe.skill);
+        const relevant = filters.skill === "all" ? skills : skills.filter((s) => s.name === filters.skill);
+        const members = recipe.members ?? [...recipe.inputs, ...recipe.outputs].some((line) => byName.get(line.name.toLowerCase())?.members);
+        return !filters.profitable && matchesMembership(members, filters.membership)
+          && (filters.skill === "all" || relevant.length > 0)
+          && matchesRanges({ time: recipe.time, level: relevant.length ? Math.max(...relevant.map((s) => s.level)) : undefined }, filters.ranges)
+          && (!decanting || [decantMinProfit, decantMaxProfit, decantMinVol, decantMaxVol].every((v) => rangeBound(v) == null));
+      })
       .filter((recipe) => cat === "All" || (cat === "★ Favorites" ? prefs.favs.includes(recipe.name) : cat === "Alerts" ? Boolean(prefs.alerts[recipe.name]) : recipe.category === cat))
       .filter((recipe) => !q || recipe.name.toLowerCase().includes(q.toLowerCase()));
-  }, [data.items, patient, cat, q, prefs.favs, prefs.alerts]);
+  }, [data.items, patient, cat, q, filters, decanting, decantMinProfit, decantMaxProfit, decantMinVol, decantMaxVol, prefs.favs, prefs.alerts]);
   const topLoses = firstTop != null && firstTop.profit <= 0;
 
   // Toast when a recipe newly crosses its alert threshold (checked on every live price refresh)
