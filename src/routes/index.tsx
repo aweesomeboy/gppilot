@@ -1,134 +1,198 @@
 import { TimeAgo } from "@/components/TimeAgo";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Search, TrendingUp } from "lucide-react";
-import { allMetrics, fmt, iconUrl, marketQuery, signed, type Metrics } from "@/lib/osrs";
-import { ListFilters } from "@/components/ListFilters";
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { Activity, ArrowDownUp, ArrowUpDown, ChevronLeft, ChevronRight, Coins, Flame, Search, Shield, TrendingUp, Vault } from "lucide-react";
+import { fmt, iconUrl, marketQuery, NATURE_RUNE_ID, signed } from "@/lib/osrs";
+import { ListFilters, type FilterField } from "@/components/ListFilters";
 import { Button } from "@/components/ui/button";
 import { emptyFilters, matchesMembership, matchesRanges } from "@/lib/list-filters";
 import { Confidence, Momentum } from "@/components/Indicators";
+import { affordableQuantity, compareNumbers, matchesRisk, screenerItems, type BuyMode, type MarketTab, type RiskProfile, type ScreenerItem } from "@/lib/market-screener";
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [
-      { title: "OSRS GE Tracker — Live Flips, Margins & Profit" },
-      { name: "description", content: "Real-time Old School RuneScape Grand Exchange prices with 2% tax, buy limits, ROI, confidence and momentum." },
-      { property: "og:title", content: "OSRS GE Tracker — Live Flips & Margins" },
-      { property: "og:description", content: "Spot high-margin OSRS flips with live Grand Exchange data." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-  }),
+  head: () => ({ meta: [
+    { title: "Flipstone — OSRS Market Screener & Arbitrage Hub" },
+    { name: "description", content: "Screen live OSRS flips, high alchemy profits, Death’s Coffer savings and price surges with cash-stack, risk, volume and membership filters." },
+    { property: "og:title", content: "Flipstone — OSRS Market Screener & Arbitrage Hub" },
+    { property: "og:description", content: "Live Grand Exchange opportunities across flipping, alchemy, coffer savings and market flux." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" },
+  ] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(marketQuery),
-  component: Tracker,
+  component: MarketHub,
   errorComponent: ({ error }) => {
-    const r = useRouter();
-    return <div className="p-10 text-center">Couldn't load prices: {String((error as Error)?.message ?? error)} <Button variant="ghost" className="text-gold underline" onClick={() => r.invalidate()}>Retry</Button></div>;
+    const router = useRouter();
+    return <div className="p-10 text-center">Couldn't load prices: {error.message} <Button variant="ghost" onClick={() => router.invalidate()}>Retry</Button></div>;
   },
-  notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
 });
 
-type SortKey = "profit" | "roi" | "margin" | "volume" | "potential" | "confidence" | "momentum" | "high" | "low" | "alchProfit";
-const PER = 50;
+const TABS = [
+  { key: "flips", label: "Flips", icon: ArrowDownUp },
+  { key: "alch", label: "High Alch", icon: Flame },
+  { key: "coffer", label: "Death’s Coffer", icon: Vault },
+  { key: "flux", label: "Market Flux", icon: Activity },
+] as const;
+const PER_PAGE = 50;
+type Column = { key: keyof ScreenerItem; label: string; format?: "gp" | "signed" | "percent" | "number" | "spike"; tone?: boolean; hint?: string };
+const COLUMNS: Record<MarketTab, Column[]> = {
+  flips: [
+    { key: "low", label: "Patient buy", format: "gp" }, { key: "high", label: "Patient sell", format: "gp" },
+    { key: "tax", label: "GE tax", format: "gp" }, { key: "profit", label: "Net profit", format: "signed", tone: true },
+    { key: "roi", label: "ROI", format: "percent", tone: true }, { key: "limit", label: "4h limit", format: "number" },
+    { key: "potential", label: "Profit / limit", format: "signed", tone: true }, { key: "quantity", label: "Affordable qty", format: "number" },
+    { key: "volume", label: "Volume / 24h", format: "number" }, { key: "confidence", label: "Confidence" }, { key: "momentum", label: "Momentum" },
+  ],
+  alch: [
+    { key: "buyPrice", label: "Buy price", format: "gp" }, { key: "highalch", label: "Alch value", format: "gp" },
+    { key: "alchCost", label: "Item + nature", format: "gp" }, { key: "alchProfit", label: "Profit / alch", format: "signed", tone: true },
+    { key: "alchRoi", label: "Alch ROI", format: "percent", tone: true },
+    { key: "alchHourly", label: "Profit / hour (est.)", format: "signed", tone: true, hint: "1,200 casts/hour; assumes enough items and a fire staff" },
+    { key: "limit", label: "4h limit", format: "number" }, { key: "alchLimitProfit", label: "4h profit (budgeted)", format: "signed", tone: true },
+    { key: "quantity", label: "Affordable qty", format: "number" }, { key: "volume", label: "Volume / 24h", format: "number" },
+  ],
+  coffer: [
+    { key: "buyPrice", label: "Buy price", format: "gp" }, { key: "guidePrice", label: "GE guide", format: "gp" },
+    { key: "cofferCredit", label: "105% credit", format: "gp" }, { key: "cofferSaving", label: "GP saved / item", format: "signed", tone: true },
+    { key: "cofferDiscount", label: "Fee discount", format: "percent", tone: true, hint: "Savings as a percentage of coffer credit, not investment ROI" },
+    { key: "limit", label: "4h limit", format: "number" }, { key: "cofferPotential", label: "Potential savings", format: "signed", tone: true },
+    { key: "quantity", label: "Affordable qty", format: "number" }, { key: "volume", label: "Volume / 24h", format: "number" },
+  ],
+  flux: [
+    { key: "high", label: "Instant buy", format: "gp" }, { key: "low", label: "Instant sell", format: "gp" },
+    { key: "fluxChange", label: "5m vs 24h", format: "percent", tone: true }, { key: "momentum", label: "Momentum" },
+    { key: "recentVolume", label: "5m trades", format: "number" }, { key: "volumeSpike", label: "Volume spike", format: "spike" },
+    { key: "volume", label: "Volume / 24h", format: "number" }, { key: "confidence", label: "Confidence" },
+  ],
+};
+const FIELDS: Record<MarketTab, FilterField[]> = {
+  flips: [{ key: "low", label: "Buy price", unit: "gp" }, { key: "profit", label: "Net profit", unit: "gp" }, { key: "roi", label: "ROI", unit: "%" }, { key: "volume", label: "Daily volume" }, { key: "limit", label: "4h buy limit" }, { key: "potential", label: "Profit per limit", unit: "gp" }, { key: "confidence", label: "Confidence", unit: "0–100" }, { key: "momentum", label: "Momentum", unit: "%" }],
+  alch: [{ key: "buyPrice", label: "Buy price", unit: "gp" }, { key: "profit", label: "Profit per alch", unit: "gp" }, { key: "roi", label: "Alch ROI", unit: "%" }, { key: "alchHourly", label: "Hourly profit", unit: "gp" }, { key: "limit", label: "4h buy limit" }, { key: "volume", label: "Daily volume" }],
+  coffer: [{ key: "buyPrice", label: "Buy price", unit: "gp" }, { key: "profit", label: "Savings per item", unit: "gp" }, { key: "cofferDiscount", label: "Fee discount", unit: "%" }, { key: "cofferPotential", label: "Potential savings", unit: "gp" }, { key: "limit", label: "4h buy limit" }, { key: "volume", label: "Daily volume" }],
+  flux: [{ key: "fluxChange", label: "Price change", unit: "%" }, { key: "volumeSpike", label: "Volume spike", unit: "×" }, { key: "recentVolume", label: "5m volume" }, { key: "volume", label: "Daily volume" }, { key: "confidence", label: "Confidence", unit: "0–100" }, { key: "momentum", label: "Momentum", unit: "%" }],
+};
+const DEFAULT_SORT: Record<MarketTab, keyof ScreenerItem> = { flips: "potential", alch: "alchProfit", coffer: "cofferDiscount", flux: "volumeSpike" };
+const selectClass = "h-9 rounded-md border border-input bg-card px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring";
 
-function Tracker() {
+function MarketHub() {
   const { data } = useSuspenseQuery(marketQuery);
+  const [tab, setTab] = useState<MarketTab>("flips");
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState<SortKey>("profit");
-  const [dir, setDir] = useState<1 | -1>(-1);
-  const [page, setPage] = useState(0);
+  const [cashInput, setCashInput] = useState("");
+  const [risk, setRisk] = useState<RiskProfile>("balanced");
+  const [mode, setMode] = useState<BuyMode>("instant");
+  const [radar, setRadar] = useState("all");
   const [filters, setFilters] = useState(emptyFilters);
-
-  const rows = useMemo(() => {
-    const s = q.toLowerCase();
-    return allMetrics(data.items)
-      .filter((m) => m.high != null && m.low != null)
-      .filter((m) => !s || m.name.toLowerCase().includes(s))
-      .filter((m) => matchesMembership(m.members, filters.membership))
-      .filter((m) => !filters.profitable || (m.profit != null && m.profit > 0))
-      .filter((m) => matchesRanges(m, filters.ranges))
-      .sort((a, b) => ((a[sort] ?? -Infinity) - (b[sort] ?? -Infinity)) * dir);
-  }, [data, q, sort, dir, filters]);
-
-  const pages = Math.max(1, Math.ceil(rows.length / PER));
+  const [sort, setSort] = useState<keyof ScreenerItem>(DEFAULT_SORT.flips);
+  const [direction, setDirection] = useState<1 | -1>(-1);
+  const [page, setPage] = useState(0);
+  const cashNumber = Number(cashInput);
+  const cashInvalid = cashInput !== "" && (!Number.isFinite(cashNumber) || cashNumber < 0);
+  const cash = cashInput === "" || cashInvalid ? null : Math.floor(cashNumber);
+  const metrics = useMemo(() => screenerItems(data.items, cash, mode), [data, cash, mode]);
+  const nature = data.items.find((item) => item.id === NATURE_RUNE_ID)?.high ?? null;
+  const summary = useMemo(() => ({
+    volume: metrics.reduce((sum, m) => sum + m.volume, 0),
+    flips: metrics.filter((m) => (m.profit ?? 0) > 0).length,
+    alchs: metrics.filter((m) => (m.alchProfit ?? 0) > 0).length,
+    signals: metrics.filter((m) => m.signal != null).length,
+  }), [metrics]);
+  const rows = useMemo(() => metrics.filter((m) => {
+    if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(q.toLowerCase())) return false;
+    const price = tab === "flips" ? m.low : tab === "flux" ? m.high : m.buyPrice;
+    if (price == null || (cash != null && price > cash)) return false;
+    let profit = m.profit, roi = m.roi;
+    if (tab === "flips" && (m.high == null || !matchesRisk(m, risk))) return false;
+    if (tab === "alch") { if (m.alchProfit == null) return false; profit = m.alchProfit; roi = m.alchRoi; }
+    if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
+    if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
+    if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
+    return matchesRanges({ ...m, profit, roi }, filters.ranges);
+  }).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction)), [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
+  const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const currentPage = Math.min(page, pages - 1);
-  const view = rows.slice(currentPage * PER, currentPage * PER + PER);
-  const th = (k: SortKey, label: string) => (
-    <th className="cursor-pointer whitespace-nowrap px-2 py-3 text-left font-medium hover:text-foreground" onClick={() => { if (sort === k) setDir((d) => (d === 1 ? -1 : 1)); else { setSort(k); setDir(-1); } setPage(0); }}>
-      <span className={sort === k ? "text-gold" : ""}>{label}{sort === k && (dir === -1 ? " ↓" : " ↑")}</span>
-    </th>
-  );
-
-  return (
-    <main className="mx-auto max-w-7xl px-4 py-10">
-      <div className="mb-8 text-center">
-        <h1 className="flex items-center justify-center gap-3 font-display text-3xl font-bold"><span className="rounded-md bg-up/15 p-1.5 text-up"><TrendingUp /></span>Grand Exchange Tracker</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Live prices from the RuneScape Wiki. Profit includes 2% GE tax (capped 5m). Limits are per 4 hours.</p>
+  const columns = COLUMNS[tab];
+  const chooseTab = (next: MarketTab) => {
+    setTab(next); setSort(DEFAULT_SORT[next]); setDirection(-1); setPage(0);
+    setFilters((old) => ({ ...old, ranges: {} }));
+  };
+  const tabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+    const target = TABS[next];
+    if (target) { chooseTab(target.key); document.getElementById(`tab-${target.key}`)?.focus(); }
+  };
+  const sortBy = (key: keyof ScreenerItem) => { setSort(key); setDirection(sort === key && direction === -1 ? 1 : -1); setPage(0); };
+  const isArbitrage = tab === "alch" || tab === "coffer";
+  return <main className="mx-auto max-w-7xl px-4 py-8">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold"><Activity className="h-4 w-4" />Live Grand Exchange</div><h1 className="font-display text-3xl font-bold">Market Screener & Arbitrage Hub</h1></div>
+      <div className="text-xs text-muted-foreground">RuneScape Wiki prices · updated <TimeAgo t={Math.floor(data.at / 1000)} /></div>
+    </div>
+    <div className="mb-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {[{ label: "Trades / 24h", value: fmt(summary.volume, true), icon: Activity, cls: "text-foreground", sub: `${data.items.length.toLocaleString()} tracked items` },
+        { label: "Positive-margin flips", value: fmt(summary.flips), icon: TrendingUp, cls: "text-up", sub: "After 2% GE tax" },
+        { label: "Profitable alchs", value: fmt(summary.alchs), icon: Flame, cls: "text-gold", sub: `Nature rune ${fmt(nature)} gp · ${mode} buy` },
+        { label: "Flux signals", value: fmt(summary.signals), icon: Activity, cls: "text-down", sub: "≥5% move · ≥2× volume" }].map(({ label, value, icon: Icon, cls, sub }) => <div key={label} className="min-w-0 rounded-lg border border-border bg-card p-4"><div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>{label}</span><Icon className={`h-4 w-4 shrink-0 ${cls}`} /></div><div className={`mt-2 font-mono text-2xl font-semibold ${cls}`}>{value}</div><div className="mt-1 text-xs text-muted-foreground">{sub}</div></div>)}
+    </div>
+    <div role="tablist" aria-label="Market screeners" className="mb-5 grid grid-cols-2 gap-1 border-b border-border pb-2 sm:flex">
+      {TABS.map(({ key, label, icon: Icon }, index) => <Button key={key} id={`tab-${key}`} role="tab" aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} variant="ghost" onKeyDown={(event) => tabKey(event, index)} onClick={() => chooseTab(key)} className={`h-11 justify-start px-4 sm:justify-center ${tab === key ? "bg-gold/10 text-gold" : "text-muted-foreground"}`}><Icon />{label}<span className="hidden font-mono text-xs sm:inline">{key === "flips" ? summary.flips : key === "alch" ? summary.alchs : key === "flux" ? summary.signals : metrics.filter((m) => (m.cofferSaving ?? 0) > 0).length}</span></Button>)}
+    </div>
+    <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <label className="relative min-w-0 flex-1 basis-64"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><input aria-label="Search market" value={q} onChange={(event) => { setQ(event.target.value); setPage(0); }} placeholder="Search items…" className="h-10 w-full rounded-md border border-input bg-card pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring" /></label>
+        {tab === "flips" && <label className="flex items-center gap-2 text-sm"><Shield className="h-4 w-4 text-muted-foreground" /><select aria-label="Risk profile" value={risk} onChange={(event) => { setRisk(event.target.value as RiskProfile); setPage(0); }} className={selectClass}><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="aggressive">Aggressive</option></select></label>}
+        {isArbitrage && <div className="flex items-center gap-2 text-xs text-muted-foreground"><span>Buy mode</span>{(["instant", "patient"] as const).map((next) => <Button key={next} size="sm" variant={mode === next ? "secondary" : "ghost"} aria-pressed={mode === next} onClick={() => { setMode(next); setPage(0); }}>{next === "instant" ? "Instant" : "Patient"}</Button>)}</div>}
+        {tab === "flux" && <select aria-label="Radar direction" value={radar} onChange={(event) => { setRadar(event.target.value); setPage(0); }} className={selectClass}><option value="all">Dumps & pumps</option><option value="dump">Dumps only</option><option value="pump">Pumps only</option></select>}
       </div>
-
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <div className="relative min-w-64 flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder="Search table" className="w-full rounded-lg border border-input bg-card py-2 pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
-        </div>
-        <span className="text-xs text-muted-foreground">{rows.length.toLocaleString()} items · updated <TimeAgo t={Math.floor(data.at / 1000)} /></span>
+      <div className="mb-4 flex flex-wrap items-center gap-2 border-y border-border py-3">
+        <span className="mr-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Coins className="h-4 w-4" />Cash stack</span>
+        {[{ label: "Any", value: "" }, { label: "1M", value: "1000000" }, { label: "5M", value: "5000000" }, { label: "20M", value: "20000000" }, { label: "100M", value: "100000000" }].map(({ label, value }) => <Button key={label} size="sm" variant={cashInput === value ? "secondary" : "ghost"} aria-pressed={cashInput === value} onClick={() => { setCashInput(value); setPage(0); }}>{label}</Button>)}
+        <label className="flex max-w-full items-center gap-2 text-xs text-muted-foreground"><input aria-label="Custom cash stack" type="number" min="0" step="1" value={cashInput} onChange={(event) => { setCashInput(event.target.value); setPage(0); }} placeholder="Custom amount" aria-invalid={cashInvalid} className="h-8 w-40 min-w-0 rounded-md border border-input bg-card px-2 font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring" />GP</label>
+        {cashInvalid && <span role="alert" className="text-xs text-down">Enter a non-negative cash amount.</span>}
       </div>
-
-      <ListFilters value={filters} onChange={(next) => { setFilters(next); setPage(0); }} count={rows.length} fields={[
-        { key: "high", label: "Buy price", unit: "gp" }, { key: "profit", label: "Net profit", unit: "gp" }, { key: "roi", label: "ROI", unit: "%" },
-        { key: "volume", label: "Daily volume" }, { key: "limit", label: "4h buy limit" }, { key: "potential", label: "Profit per limit", unit: "gp" },
-        { key: "confidence", label: "Confidence", unit: "0–100" }, { key: "momentum", label: "Momentum", unit: "%" }, { key: "alchProfit", label: "Alch profit", unit: "gp" },
-      ]} />
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full text-sm">
-          <thead className="border-b-2 border-gold/60 text-xs text-muted-foreground">
-            <tr>
-              <th className="px-3 py-3 text-left font-medium">Name</th>
-              {th("high", "Buy Price")}{th("low", "Sell Price")}{th("margin", "Margin")}
-              <th className="px-2 py-3 text-left font-medium">Tax</th>
-              {th("profit", "Profit")}{th("roi", "ROI %")}{th("volume", "Volume")}
-              <th className="px-2 py-3 text-left font-medium">Limit</th>
-              {th("potential", "Potential")}{th("alchProfit", "Alch")}{th("confidence", "Confidence")}{th("momentum", "Momentum")}
-              <th className="px-2 py-3 text-left font-medium">Last Trade</th>
-            </tr>
-          </thead>
-          <tbody>{!view.length && <tr><td colSpan={14} className="p-6 text-center text-muted-foreground">No items match these filters.</td></tr>}{view.map((m) => <Row key={m.id} m={m} />)}</tbody>
+      <div className="mb-4 text-xs leading-relaxed text-muted-foreground">
+        {tab === "flips" && <>Patient buy → patient sell. Tax: 2%, capped at 5M gp per item; sales below 50 gp are exempt. {risk === "conservative" ? "Conservative: confidence ≥70, volume ≥1,000/day, absolute ROI ≤10%." : risk === "balanced" ? "Balanced: confidence ≥40, volume ≥100/day, absolute ROI ≤30%." : "Aggressive: no confidence, volume or ROI restriction."} Profit per limit is before cash-stack sizing.</>}
+        {tab === "alch" && <>Nature rune: <span className="font-mono text-gold">{fmt(nature)} gp</span> (instant buy). 1,200 casts/hour, Magic 55 and a fire staff assumed. No GE tax on alchemy; hourly profit is theoretical, not fill-limited. Affordable quantity includes rune cost.</>}
+        {tab === "coffer" && <>Credit = 105% of GE guide price, capped at 2.1B/item. Minimum guide value: 10,000 gp. Known restricted items excluded; newly released items may also be refused. Credit cannot be withdrawn as cash. <a href="https://oldschool.runescape.wiki/w/Death%27s_Coffer" target="_blank" rel="noreferrer" className="text-gold underline">Check eligibility</a> and confirm in-game valuation before sacrificing. Guide prices via Weird Gloop, cached up to 1h.</>}
+        {tab === "flux" && <>Radar: last completed 5-minute average vs 24h average, ≥5% move, ≥2× average 5m volume and ≥10 trades. A dump is not a guaranteed rebound; a pump is not a buy recommendation.</>}
+        <span className="ml-1">4h estimates assume limit fills; observed volume is not guaranteed liquidity.</span>
+      </div>
+      {tab === "coffer" && !metrics.some((m) => m.guidePrice != null) && <div role="status" className="mb-3 border-l-2 border-gold bg-gold/10 p-3 text-sm">GE guide prices are unavailable; coffer opportunities cannot be valued right now.</div>}
+      {tab === "flux" && !metrics.some((m) => m.recentVolume != null) && <div role="status" className="mb-3 border-l-2 border-gold bg-gold/10 p-3 text-sm">Short-window market data is unavailable; radar signals cannot be calculated right now.</div>}
+      <ListFilters value={filters} onChange={(next) => { setFilters(next); setPage(0); }} count={rows.length} fields={FIELDS[tab]} showProfitable={tab !== "flux"} />
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{rows.length.toLocaleString()} results · {cash == null ? "No budget cap" : `${fmt(cash)} gp budget`}</span><span>{tab === "coffer" ? "Savings are fee credit, not sale profit" : tab === "flux" ? "Signals from observed trades" : "Estimates from latest quotes"}</span></div>
+      <div className="overflow-x-auto rounded-lg border border-border bg-card">
+        <table className="w-full text-sm"><caption className="sr-only">{TABS.find((item) => item.key === tab)?.label} opportunities</caption>
+          <thead className="border-b-2 border-gold/50 bg-muted/50 text-xs text-muted-foreground"><tr>
+            <th scope="col" aria-sort={sort === "name" ? direction === 1 ? "ascending" : "descending" : "none"} className="px-3 py-2 text-left"><Button variant="ghost" size="sm" onClick={() => sortBy("name")} className="px-0">Item<ArrowUpDown className="h-3 w-3" /></Button></th>
+            {tab === "flux" && <th scope="col" className="px-3 text-left">Signal</th>}
+            {columns.map((column) => <th key={column.key} scope="col" aria-sort={sort === column.key ? direction === 1 ? "ascending" : "descending" : "none"} className="whitespace-nowrap px-2 py-2 text-right"><Button variant="ghost" size="sm" title={column.hint} onClick={() => sortBy(column.key)} className={`px-0 ${sort === column.key ? "text-gold" : ""}`}>{column.label}{sort === column.key ? direction === -1 ? " ↓" : " ↑" : <ArrowUpDown className="h-3 w-3" />}</Button></th>)}
+            <th scope="col" className="whitespace-nowrap px-3 text-right">Last trade</th>
+          </tr></thead>
+          <tbody>{rows.slice(currentPage * PER_PAGE, (currentPage + 1) * PER_PAGE).map((m) => <tr key={m.id} className="border-b border-border/60 odd:bg-muted/20 hover:bg-accent/50">
+            <td className="px-3 py-2"><Link to="/item/$slug" params={{ slug: m.slug }} className="flex min-w-52 items-center gap-2 text-gold hover:underline"><img src={iconUrl(m.icon)} alt="" loading="lazy" className="h-7 w-7 shrink-0 object-contain [image-rendering:pixelated]" /><div><span>{m.name}</span><span className="block text-[10px] text-muted-foreground">{m.members ? "Members" : "F2P"}</span></div></Link></td>
+            {tab === "flux" && <td className="px-3"><span className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${m.signal === "dump" ? "bg-down/15 text-down" : "bg-up/15 text-up"}`}>{m.signal === "dump" ? "↓ Dump" : "↑ Pump"}</span></td>}
+            {columns.map((column) => <td key={column.key} className="whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums"><MarketValue item={m} column={column} tab={tab} cash={cash} /></td>)}
+            <td className="whitespace-nowrap px-3 text-right text-xs text-muted-foreground"><TimeAgo t={m.lastTrade} /></td>
+          </tr>)}{rows.length === 0 && <tr><td colSpan={columns.length + (tab === "flux" ? 3 : 2)} className="p-10 text-center text-muted-foreground">{tab === "flux" ? "No radar signals match the current filters." : "No opportunities match the current filters."}<Button variant="link" onClick={() => { setFilters(emptyFilters()); setQ(""); setCashInput(""); setRisk("aggressive"); setRadar("all"); setPage(0); }}>Reset filters</Button></td></tr>}</tbody>
         </table>
       </div>
-
-      <div className="mt-4 flex items-center justify-center gap-2 text-sm">
-        <Button variant="ghost" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} className="rounded p-2 hover:bg-accent disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></Button>
-        <span className="tabular-nums">Page {currentPage + 1} of {pages}</span>
-        <Button variant="ghost" aria-label="Next page" disabled={currentPage >= pages - 1} onClick={() => setPage(currentPage + 1)} className="rounded p-2 hover:bg-accent disabled:opacity-30"><ChevronRight className="h-4 w-4" /></Button>
-      </div>
-    </main>
-  );
+      <div className="mt-4 flex items-center justify-center gap-3 text-sm"><Button variant="ghost" size="icon" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft /></Button><span className="tabular-nums">Page {currentPage + 1} of {pages}</span><Button variant="ghost" size="icon" aria-label="Next page" disabled={currentPage >= pages - 1} onClick={() => setPage(currentPage + 1)}><ChevronRight /></Button></div>
+    </section>
+  </main>;
 }
 
-function Row({ m }: { m: Metrics }) {
-  const pos = (m.profit ?? 0) >= 0;
-  return (
-    <tr className="border-b border-border/60 odd:bg-muted/30 hover:bg-accent/60">
-      <td className="px-3 py-1.5">
-        <Link to="/item/$slug" params={{ slug: m.slug }} className="flex items-center gap-2 text-gold hover:underline">
-          <img src={iconUrl(m.icon)} alt="" loading="lazy" className="h-6 w-6 object-contain" />{m.name}
-        </Link>
-      </td>
-      <td className="whitespace-nowrap px-2 font-mono tabular-nums"><ArrowDown className="mr-1 inline h-3 w-3 text-up" />{fmt(m.high)}</td>
-      <td className="whitespace-nowrap px-2 font-mono tabular-nums"><ArrowUp className="mr-1 inline h-3 w-3 text-down" />{fmt(m.low)}</td>
-      <td className="px-2 font-mono">{fmt(m.margin, true)}</td>
-      <td className="px-2 font-mono text-muted-foreground">-{fmt(m.tax, true)}</td>
-      <td className={`px-2 font-mono ${pos ? "text-up" : "text-down"}`}>{signed(m.profit)}</td>
-      <td className="px-2"><span className={`rounded-full px-2 py-0.5 text-xs ${pos ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>{m.roi == null ? "—" : `${m.roi.toFixed(2)}%`}</span></td>
-      <td className="px-2 font-mono">{fmt(m.volume, true)}</td>
-      <td className="px-2 font-mono">{fmt(m.limit)}</td>
-      <td className="px-2 font-mono text-up">{signed(m.potential)}</td>
-      <td className={`px-2 font-mono ${(m.alchProfit ?? 0) > 0 ? "text-up" : "text-muted-foreground"}`}>{signed(m.alchProfit)}</td>
-      <td className="px-2"><Confidence v={m.confidence} /></td>
-      <td className="px-2"><Momentum v={m.momentum} /></td>
-      <td className="whitespace-nowrap px-2 text-xs text-muted-foreground"><TimeAgo t={m.lastTrade} /></td>
-    </tr>
-  );
+function MarketValue({ item, column, tab, cash }: { item: ScreenerItem; column: Column; tab: MarketTab; cash: number | null }) {
+  if (column.key === "confidence") return <Confidence v={item.confidence} />;
+  if (column.key === "momentum") return <Momentum v={item.momentum} />;
+  let value = item[column.key];
+  if (column.key === "quantity") value = affordableQuantity(tab === "flips" ? item.low : tab === "alch" ? item.alchCost : item.buyPrice, item.limit, cash);
+  if (column.key === "alchLimitProfit") {
+    const quantity = affordableQuantity(item.alchCost, item.limit, cash);
+    value = quantity != null && item.alchProfit != null ? quantity * item.alchProfit : null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) return <span className="text-muted-foreground">—</span>;
+  const text = column.format === "percent" ? `${value > 0 ? "+" : ""}${value.toFixed(2)}%` : column.format === "spike" ? `${value.toFixed(2)}×` : column.format === "signed" ? signed(value) : fmt(value, column.format !== "number");
+  return <span title={fmt(value, false)} className={column.tone ? value > 0 ? "text-up" : value < 0 ? "text-down" : "text-muted-foreground" : column.format === "spike" && value >= 2 ? "text-gold" : "text-foreground"}>{text}</span>;
 }
-
