@@ -7,7 +7,7 @@ export type FilterField = { key: string; label: string; unit?: string };
 export function ListFilters({ value, onChange, fields, skills, count, showProfitable = true }: {
   value: FilterState; onChange: (value: FilterState) => void; fields: FilterField[]; skills?: string[]; count: number; showProfitable?: boolean;
 }) {
-  const active = Object.values(value.ranges).filter((r) => r.min.trim() || r.max.trim()).length + Number(value.profitable) + Number(value.membership !== "all") + Number(value.skill !== "all");
+  const active = Object.values(value.ranges).filter((r) => r.min.trim() || r.max.trim()).length + Number(showProfitable && value.profitable) + Number(value.membership !== "all") + Number(value.skill !== "all");
   return <details className="mb-3 border-y border-border py-3" open>
     <summary className="cursor-pointer text-sm font-medium text-foreground"><SlidersHorizontal className="mr-2 inline h-4 w-4 text-gold" />Filters {active > 0 && <span className="text-gold">· {active} active</span>}<span className="ml-3 text-xs font-normal text-muted-foreground">{count.toLocaleString()} results</span></summary>
     <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">

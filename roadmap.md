@@ -1,5 +1,5 @@
 # Roadmap
-- [ ] Market hub: Flips, High Alch, Death’s Coffer, and Market Flux with shared filters, summary metrics, and verified calculations
+- [x] Market hub: Flips, High Alch, Death’s Coffer, and Market Flux with shared filters, summary metrics, and verified calculations
 - [x] Add practical GE Tracker filters and verify combined filtering/reset
 - [x] Add recipe filters across all categories, retaining decant volume controls
 - [x] Replace legacy crafting facts with audited Wiki-template data; correct verified errors
