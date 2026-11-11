@@ -22,7 +22,7 @@ export const Route = createFileRoute("/")({
   component: MarketHub,
   errorComponent: ({ error }) => {
     const router = useRouter();
-    return <div className="p-10 text-center">Couldn't load prices: {error.message} <Button variant="ghost" onClick={() => router.invalidate()}>Retry</Button></div>;
+    return <div className="p-10 text-center">Couldn't load prices: {error instanceof Error ? error.message : "Price source unavailable"} <Button variant="ghost" onClick={() => router.invalidate()}>Retry</Button></div>;
   },
 });
 
