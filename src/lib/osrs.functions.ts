@@ -22,11 +22,27 @@ export type MarketItem = {
   avgLow: number | null;
   highVol: number;
   lowVol: number;
+  guidePrice?: number | null;
+  recentHigh?: number | null;
+  recentLow?: number | null;
+  recentVolume?: number | null;
 };
 
 type Cache = { at: number; items: MarketItem[] };
 let cache: Cache | null = null;
 let mappingCache: any[] | null = null;
+let guideCache: { at: number; prices: Record<string, { price?: number }> } | null = null;
+
+async function getGuidePrices() {
+  if (guideCache && Date.now() - guideCache.at < 3_600_000) return guideCache.prices;
+  try {
+    const response = await fetch("https://chisel.weirdgloop.org/gazproj/gazbot/os_dump.json", { headers: UA, signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return guideCache?.prices ?? {};
+    const prices = await response.json() as Record<string, { price?: number }>;
+    guideCache = { at: Date.now(), prices };
+    return prices;
+  } catch { return guideCache?.prices ?? {}; }
+}
 
 async function getJson(path: string) {
   const r = await fetch(`${BASE}${path}`, { headers: UA });
@@ -36,15 +52,18 @@ async function getJson(path: string) {
 
 export const getMarket = createServerFn({ method: "GET" }).handler(async () => {
   if (cache && Date.now() - cache.at < 60_000) return cache;
-  const [mapping, latest, day] = await Promise.all([
+  const [mapping, latest, day, recent, guides] = await Promise.all([
     mappingCache ? Promise.resolve(mappingCache) : getJson("/mapping"),
     getJson("/latest"),
     getJson("/24h"),
+    getJson("/5m").catch(() => null),
+    getGuidePrices(),
   ]);
   mappingCache = mapping;
   const items: MarketItem[] = (mapping as any[]).map((m) => {
     const l = latest.data[m.id] ?? {};
     const d = day.data[m.id] ?? {};
+    const short = recent?.data?.[m.id];
     return {
       id: m.id,
       name: m.name,
@@ -63,6 +82,10 @@ export const getMarket = createServerFn({ method: "GET" }).handler(async () => {
       avgLow: d.avgLowPrice ?? null,
       highVol: d.highPriceVolume ?? 0,
       lowVol: d.lowPriceVolume ?? 0,
+      guidePrice: guides[m.id]?.price ?? null,
+      recentHigh: short?.avgHighPrice ?? null,
+      recentLow: short?.avgLowPrice ?? null,
+      recentVolume: recent ? (short?.highPriceVolume ?? 0) + (short?.lowPriceVolume ?? 0) : null,
     };
   });
   cache = { at: Date.now(), items };

@@ -47,7 +47,7 @@ export function SiteHeader() {
       </div>
       <nav className="mx-auto flex max-w-7xl justify-center gap-2 px-4 pb-3">
         <Link to="/" className={tab} activeOptions={{ exact: true }} activeProps={{ className: "bg-up/15 !text-up" }}>
-          <TrendingUp className="h-4 w-4" /> GE Tracker
+          <TrendingUp className="h-4 w-4" /> Market Hub
         </Link>
         <Link to="/recipes" className={tab} activeProps={{ className: "bg-gold/15 !text-gold" }}>
           <BookOpen className="h-4 w-4" /> Recipe Profit
