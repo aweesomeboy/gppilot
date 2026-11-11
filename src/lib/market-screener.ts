@@ -49,7 +49,7 @@ export function screenerItems(items: MarketItem[], cash: number | null = null, m
     return { ...m, buyPrice, sellPrice: m.high, quantity, alchCost, alchProfit,
       alchRoi: alchProfit != null && alchCost != null && alchCost > 0 ? alchProfit / alchCost * 100 : null,
       alchHourly: alchProfit != null ? alchProfit * ALCH_CASTS_PER_HOUR : null,
-      alchLimitProfit: alchProfit != null && quantity != null ? alchProfit * quantity : null,
+      alchLimitProfit: alchProfit != null && affordableQuantity(alchCost, m.limit, cash) != null ? alchProfit * (affordableQuantity(alchCost, m.limit, cash) ?? 0) : null,
       cofferCredit: credit, cofferSaving: saving, cofferDiscount: saving != null && credit != null ? saving / credit * 100 : null,
       cofferPotential: saving != null && quantity != null ? saving * quantity : null, fluxChange, volumeSpike, signal };
   });
