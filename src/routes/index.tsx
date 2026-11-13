@@ -1,4 +1,5 @@
 import { TimeAgo } from "@/components/TimeAgo";
+import { MarketAiSummary } from "@/components/MarketAiSummary";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState, type KeyboardEvent } from "react";
@@ -161,6 +162,7 @@ function MarketHub() {
       {tab === "coffer" && !metrics.some((m) => m.guidePrice != null) && <div role="status" className="mb-3 border-l-2 border-gold bg-gold/10 p-3 text-sm">GE guide prices are unavailable; coffer opportunities cannot be valued right now.</div>}
       {tab === "flux" && !metrics.some((m) => m.recentVolume != null) && <div role="status" className="mb-3 border-l-2 border-gold bg-gold/10 p-3 text-sm">Short-window market data is unavailable; radar signals cannot be calculated right now.</div>}
       <ListFilters value={filters} onChange={(next) => { setFilters(next); setPage(0); }} count={rows.length} fields={FIELDS[tab]} showProfitable={tab !== "flux"} />
+      <MarketAiSummary rows={rows} tab={tab} at={data.at} cash={cash} mode={mode} />
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{rows.length.toLocaleString()} results · {cash == null ? "No budget cap" : `${fmt(cash)} gp budget`}</span><span>{tab === "coffer" ? "Savings are fee credit, not sale profit" : tab === "flux" ? "Signals from observed trades" : "Estimates from latest quotes"}</span></div>
       <div className="overflow-x-auto rounded-lg border border-border bg-card">
         <table className="w-full text-sm"><caption className="sr-only">{TABS.find((item) => item.key === tab)?.label} opportunities</caption>
