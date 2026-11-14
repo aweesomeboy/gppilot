@@ -11,6 +11,10 @@ import { Confidence, Momentum } from "@/components/Indicators";
 import { RecipeBatchPlanner } from "@/components/RecipeBatchPlanner";
 import { UnpricedRecipes } from "@/components/UnpricedRecipes";
 import { recipesForItem } from "@/lib/recipes";
+import { Button } from "@/components/ui/button";
+import { ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
+import { liveWindow, pointsInWindow } from "@/lib/chart-window";
+import { useChartZoom } from "@/hooks/use-chart-zoom";
 
 type Step = "5m" | "1h" | "6h" | "24h";
 type Range = "Live" | "1W" | "1M" | "6M" | "1Y" | "5Y" | "All";
@@ -91,7 +95,7 @@ function ItemPage() {
         </div>
       </section>
 
-      <PriceChart id={m.id} name={m.name} icon={m.icon} high={m.high} low={m.low} momentum={m.momentum} />
+      <PriceChart key={m.id} id={m.id} name={m.name} icon={m.icon} high={m.high} low={m.low} momentum={m.momentum} />
 
       <button onClick={() => setShowDetails((s) => !s)} className="mt-6 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         {showDetails ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{showDetails ? "Hide" : "Show"} item details
@@ -139,9 +143,14 @@ function Row({ l, v, tone }: { l: string; v: string; tone?: "up" | "down" }) {
 function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name: string; icon: string; high: number | null; low: number | null; momentum: number | null }) {
   const [range, setRange] = useState<Range>("Live");
   const { step, n } = RANGES[range];
-  const ts = useQuery(seriesQuery(id, step));
+  const ts = useQuery({ ...seriesQuery(id, step), refetchInterval: range === "Live" ? 60_000 : false });
   const raw = ts.data ?? [];
-  const sliced = n ? raw.slice(-n) : raw;
+  const fullDomain: [number, number] = range === "Live" ? liveWindow(ts.dataUpdatedAt || Date.now()) : [
+    (raw.at(n ? -n : 0)?.timestamp ?? 0) * 1000,
+    (raw.at(-1)?.timestamp ?? 1) * 1000,
+  ];
+  const sliced = range === "Live" ? pointsInWindow(raw, fullDomain) : n ? raw.slice(-n) : raw;
+  const zoom = useChartZoom(fullDomain, `${id}:${range}:${ts.isLoading}`);
   const chart = sliced.map((p) => ({ t: p.timestamp * 1000, high: p.avgHighPrice, low: p.avgLowPrice, buyVol: p.highPriceVolume, sellVol: -p.lowPriceVolume }));
   const buyVol = sliced.reduce((s, p) => s + p.highPriceVolume, 0);
   const sellVol = sliced.reduce((s, p) => s + p.lowPriceVolume, 0);
@@ -149,7 +158,7 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
   const buyPct = total ? Math.round((buyVol / total) * 100) : 50;
   const fmtTime = (t: number) => {
     const d = new Date(t);
-    return step === "5m" || step === "1h" ? d.toLocaleTimeString(undefined, { hour: "numeric" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return step === "5m" ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   };
   const tr = trend(momentum);
   const tip = { contentStyle: { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }, labelFormatter: (t: number) => new Date(t).toLocaleString() };
@@ -157,9 +166,9 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
   return (
     <section className="mt-4 rounded-xl border border-border bg-card p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex rounded-lg border border-input p-0.5 text-xs">
+        <div className="flex flex-wrap rounded-lg border border-input p-0.5 text-xs">
           {(Object.keys(RANGES) as Range[]).map((r) => (
-            <button key={r} onClick={() => setRange(r)} className={`rounded-md px-3 py-1 ${range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground hover:text-foreground"}`}>{r === "Live" ? "• Live" : r}</button>
+            <Button variant="ghost" size="sm" key={r} onClick={() => setRange(r)} aria-pressed={range === r} className={range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground"}>{r === "Live" ? "• Live · 24h" : r}</Button>
           ))}
         </div>
         <div className="flex items-center gap-2">
@@ -169,14 +178,21 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
         </div>
         <div className="flex gap-3 text-xs text-muted-foreground"><span><span className="text-up">—</span> Buy price</span><span><span className="text-down">—</span> Sell price</span></div>
       </div>
+      <div className="mb-2 flex items-center justify-end gap-1">
+        <span className="mr-2 font-mono text-xs text-muted-foreground" aria-live="polite">{zoom.scale.toFixed(1)}×</span>
+        <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in" disabled={ts.isLoading || zoom.scale >= 48} onClick={() => zoom.changeZoom(1.5)}><ZoomIn /></Button>
+        <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out" disabled={zoom.scale <= 1} onClick={() => zoom.changeZoom(1 / 1.5)}><ZoomOut /></Button>
+        <Button variant="ghost" size="icon" aria-label="Reset graph zoom" title="Reset graph zoom" disabled={zoom.scale <= 1} onClick={zoom.reset}><RotateCcw /></Button>
+      </div>
       {(range === "5Y" || range === "All") && <p className="mb-2 text-xs text-muted-foreground">The price source provides up to 365 daily points, so this shows the last year.</p>}
-      {ts.isLoading ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Loading chart…</div> : (
+      {ts.isLoading ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Loading chart…</div> : ts.isError ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Prices unavailable. <Button variant="outline" onClick={() => ts.refetch()}>Retry graph</Button></div> : (
         <>
+          <div ref={zoom.ref} role="region" aria-label="Interactive price and volume graphs" className="touch-none select-none cursor-grab active:cursor-grabbing">
           <div className="h-80">
             <ResponsiveContainer>
               <ComposedChart data={chart} syncId="px" margin={{ right: 60 }}>
                 <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                <XAxis dataKey="t" tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
+                <XAxis dataKey="t" type="number" domain={zoom.domain} allowDataOverflow tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
                 <YAxis stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(v, true)} domain={["auto", "auto"]} width={60} />
                 <Tooltip {...tip} formatter={(v: number, nm) => [fmt(v), nm]} />
                 {high != null && <ReferenceLine y={high} stroke="var(--up)" strokeDasharray="4 4" label={{ value: fmt(high, true), position: "right", fill: "var(--up)", fontSize: 11 }} />}
@@ -190,13 +206,14 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
             <ResponsiveContainer>
               <ComposedChart data={chart} syncId="px" stackOffset="sign" margin={{ right: 60 }}>
                 <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                <XAxis dataKey="t" tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
+                <XAxis dataKey="t" type="number" domain={zoom.domain} allowDataOverflow tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
                 <YAxis stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(Math.abs(v), true)} width={60} />
                 <Tooltip {...tip} formatter={(v: number, nm) => [fmt(Math.abs(v)), nm]} />
                 <Bar dataKey="buyVol" name="Buy volume" stackId="v" fill="var(--up)" />
                 <Bar dataKey="sellVol" name="Sell volume" stackId="v" fill="var(--down)" />
               </ComposedChart>
             </ResponsiveContainer>
+          </div>
           </div>
           <div className="mx-auto mt-4 max-w-md text-center">
             <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Buy / sell pressure</div>
