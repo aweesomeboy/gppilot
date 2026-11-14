@@ -8,7 +8,7 @@ export function useChartZoom(domain: [number, number], resetKey: string) {
   const behavior = useRef<ZoomBehavior<HTMLDivElement, unknown> | null>(null);
   const domainRef = useRef(domain);
   domainRef.current = domain;
-  const [view, setView] = useState<[number, number] | null>(null);
+  const [transform, setTransform] = useState({ k: 1, x: 0 });
   const [scale, setScale] = useState(1);
 
   useEffect(() => {
@@ -20,10 +20,9 @@ export function useChartZoom(domain: [number, number], resetKey: string) {
       .extent(() => [[60, 0], [Math.max(61, element.clientWidth - 60), element.clientHeight]])
       .translateExtent([[60, 0], [Math.max(61, element.clientWidth - 60), element.clientHeight]])
       .on("zoom", (event) => {
-        const width = Math.max(1, element.clientWidth - 120);
         const { k, x } = event.transform;
         setScale(k);
-        setView(k === 1 ? null : zoomedTimeWindow(domainRef.current, k, x + (k - 1) * 60, width));
+        setTransform({ k, x });
       });
     behavior.current = controller;
     selection.call(controller).call(controller.transform, zoomIdentity);
@@ -49,5 +48,7 @@ export function useChartZoom(domain: [number, number], resetKey: string) {
     const controller = behavior.current;
     if (element && controller) select<HTMLDivElement, unknown>(element).call(controller.transform, zoomIdentity);
   };
-  return { ref, domain: view ?? domain, scale, changeZoom, reset };
+  const width = Math.max(1, (ref.current?.clientWidth ?? 121) - 120);
+  const view = transform.k === 1 ? domain : zoomedTimeWindow(domainRef.current, transform.k, transform.x + (transform.k - 1) * 60, width);
+  return { ref, domain: view, scale, changeZoom, reset };
 }

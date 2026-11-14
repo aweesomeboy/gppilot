@@ -12,3 +12,14 @@ export function zoomedTimeWindow(domain: [number, number], scale: number, offset
   const span = domain[1] - domain[0];
   return [domain[0] + (-offset / scale / width) * span, domain[0] + ((width - offset) / scale / width) * span];
 }
+
+export function visiblePriceDomain(points: { t: number; high: number | null; low: number | null }[], domain: [number, number], showBuy = true, showSell = true): [number, number] | undefined {
+  const values = points.filter((point) => point.t >= domain[0] && point.t <= domain[1])
+    .flatMap((point) => [showBuy ? point.high : null, showSell ? point.low : null])
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (!values.length) return undefined;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const padding = Math.max((max - min) * 0.08, max * 0.0001, 1);
+  return [Math.max(0, min - padding), max + padding];
+}
