@@ -1,5 +1,5 @@
 # Roadmap
-- [ ] AI Gateway summary above screener results using current profit, volume, and momentum; verify real generation and mobile layout
+- [x] AI Gateway summary above screener results using current profit, volume, and momentum; verify real generation and mobile layout
 - [x] Replace raw filter grid with quick presets, removable active pills, and collapsed advanced ranges; verify desktop and mobile interactions
 - [x] Market hub: Flips, High Alch, Death’s Coffer, and Market Flux with shared filters, summary metrics, and verified calculations
 - [x] Add practical GE Tracker filters and verify combined filtering/reset
