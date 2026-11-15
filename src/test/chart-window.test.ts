@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { liveWindow, pointsInWindow, visiblePriceDomain, zoomedTimeWindow } from "@/lib/chart-window";
+import { liveWindow, nearestChartPoint, pointsInWindow, visiblePriceDomain, zoomedTimeWindow } from "@/lib/chart-window";
 
 describe("Live chart window", () => {
   it("covers exactly the last 24 hours", () => {
@@ -18,6 +18,15 @@ describe("Live chart window", () => {
   });
   it("rescales prices to visible observations instead of offscreen spikes", () => {
     expect(visiblePriceDomain([{ t: 0, high: 1000, low: 900 }, { t: 10, high: 110, low: 100 }], [5, 15])).toEqual([99, 111]);
+  });
+  it("pans a full-day view without requiring zoom first", () => {
+    expect(zoomedTimeWindow([0, 86_400_000], 1, 250, 1000)).toEqual([-21_600_000, 64_800_000]);
+  });
+  it("selects the closest visible observation for touch and hover details", () => {
+    const points = [{ t: 0 }, { t: 300_000 }, { t: 600_000 }];
+    expect(nearestChartPoint(points, 430_000, [200_000, 700_000])).toEqual({ t: 300_000 });
+    expect(nearestChartPoint(points, 50_000, [200_000, 700_000])).toEqual({ t: 300_000 });
+    expect(nearestChartPoint(points, 0, [1, 2])).toBeUndefined();
   });
   it("uses only enabled price lines and leaves missing prices unknown", () => {
     expect(visiblePriceDomain([{ t: 10, high: 110, low: 100 }], [5, 15], false, true)).toEqual([99, 101]);

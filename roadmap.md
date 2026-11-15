@@ -1,4 +1,5 @@
 # Roadmap
+- [ ] Correct graph panning at full scale, phone pinch/drag, and persistent touch price/volume details; verify real interactions
 - [x] Match osrs.exchange graph layout, settings, synchronized zoom, and visible-range scaling; verify interactions
 - [x] Fix Live graphs to show 24 hours with synchronized wheel, touch, and button zoom/pan; verify desktop and phone
 - [x] AI Gateway summary above screener results using current profit, volume, and momentum; verify real generation and mobile layout

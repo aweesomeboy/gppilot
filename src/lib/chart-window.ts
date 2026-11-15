@@ -13,6 +13,15 @@ export function zoomedTimeWindow(domain: [number, number], scale: number, offset
   return [domain[0] + (-offset / scale / width) * span, domain[0] + ((width - offset) / scale / width) * span];
 }
 
+export function nearestChartPoint<T extends { t: number }>(points: T[], time: number, domain: [number, number]): T | undefined {
+  let nearest: T | undefined;
+  for (const point of points) {
+    if (point.t < domain[0] || point.t > domain[1]) continue;
+    if (!nearest || Math.abs(point.t - time) < Math.abs(nearest.t - time)) nearest = point;
+  }
+  return nearest;
+}
+
 export function visiblePriceDomain(points: { t: number; high: number | null; low: number | null }[], domain: [number, number], showBuy = true, showSell = true): [number, number] | undefined {
   const values = points.filter((point) => point.t >= domain[0] && point.t <= domain[1])
     .flatMap((point) => [showBuy ? point.high : null, showSell ? point.low : null])

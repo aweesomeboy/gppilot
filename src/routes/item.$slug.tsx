@@ -1,8 +1,8 @@
 import { TimeAgo } from "@/components/TimeAgo";
 import { createFileRoute, notFound, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Fragment, useMemo, useState } from "react";
-import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import { ArrowDownWideNarrow, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ExternalLink, Star } from "lucide-react";
 import { allMetrics, fmt, iconUrl, marketQuery, signed, slugify } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ZoomIn, ZoomOut, RotateCcw, Settings2 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
-import { liveWindow, pointsInWindow, visiblePriceDomain } from "@/lib/chart-window";
+import { liveWindow, nearestChartPoint, visiblePriceDomain } from "@/lib/chart-window";
 import { useChartZoom } from "@/hooks/use-chart-zoom";
 
 type Step = "5m" | "1h" | "6h" | "24h";
@@ -148,6 +148,10 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
   const [showSell, setShowSell] = useState(true);
   const [showVolume, setShowVolume] = useState(true);
   const [showMargin, setShowMargin] = useState(false);
+  const [selectedTime, setSelectedTime] = useState<number | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const gesture = useRef<{ x: number; y: number; moved: boolean; multi: boolean } | null>(null);
+  const pointers = useRef(new Set<number>());
   const { step, n } = RANGES[range];
   const ts = useQuery({ ...seriesQuery(id, step), refetchInterval: range === "Live" ? 60_000 : false });
   const raw = ts.data ?? [];
@@ -155,14 +159,23 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
     (raw.at(n ? -n : 0)?.timestamp ?? 0) * 1000,
     (raw.at(-1)?.timestamp ?? 1) * 1000,
   ];
-  const sliced = range === "Live" ? pointsInWindow(raw, fullDomain) : n ? raw.slice(-n) : raw;
-  const zoom = useChartZoom(fullDomain, `${id}:${range}:${ts.isLoading}`);
+  const sliced = range === "Live" ? raw : n ? raw.slice(-n) : raw;
+  const bounds: [number, number] = [Math.min(fullDomain[0], (sliced[0]?.timestamp ?? fullDomain[0] / 1000) * 1000), fullDomain[1]];
+  const zoom = useChartZoom(fullDomain, `${id}:${range}:${ts.isLoading}`, bounds);
   const chart = sliced.map((p) => ({ t: p.timestamp * 1000, high: p.avgHighPrice, low: p.avgLowPrice, buyVol: p.highPriceVolume, sellVol: -p.lowPriceVolume }));
   const priceDomain = visiblePriceDomain(chart, zoom.domain, showBuy, showSell) ?? [0, 1];
   const visibleChart = chart.filter((point) => point.t >= zoom.domain[0] && point.t <= zoom.domain[1]);
+  const selected = selectedTime == null ? undefined : nearestChartPoint(chart, selectedTime, zoom.domain);
+  const selectAt = (clientX: number) => {
+    const element = zoom.ref.current;
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (clientX - rect.left - 60) / Math.max(1, rect.width - 120)));
+    setSelectedTime(zoom.domain[0] + fraction * (zoom.domain[1] - zoom.domain[0]));
+  };
   const volumeMax = Math.max(1, ...visibleChart.flatMap((point) => [point.buyVol, -point.sellVol]));
-  const buyVol = sliced.reduce((s, p) => s + p.highPriceVolume, 0);
-  const sellVol = sliced.reduce((s, p) => s + p.lowPriceVolume, 0);
+  const buyVol = visibleChart.reduce((s, p) => s + p.buyVol, 0);
+  const sellVol = visibleChart.reduce((s, p) => s - p.sellVol, 0);
   const total = buyVol + sellVol;
   const buyPct = total ? Math.round((buyVol / total) * 100) : 50;
   const fmtTime = (t: number) => {
@@ -170,7 +183,6 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
     return step === "5m" ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   };
   const tr = trend(momentum);
-  const tip = { contentStyle: { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }, labelFormatter: (t: number) => new Date(t).toLocaleString() };
 
   return (
     <section className="mt-4 border-y border-border py-4" aria-label={`${name} market chart`}>
@@ -181,14 +193,14 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
       <div className="mb-3 flex flex-wrap items-center justify-center gap-3">
         <div className="flex flex-wrap rounded-lg border border-input p-0.5 text-xs">
           {(Object.keys(RANGES) as Range[]).map((r) => (
-            <Button variant="ghost" size="sm" key={r} onClick={() => setRange(r)} aria-pressed={range === r} className={range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground"}>{r === "Live" ? "• Live · 24h" : r}</Button>
+            <Button variant="ghost" size="sm" key={r} onClick={() => { setRange(r); setSelectedTime(null); setPinned(false); if (range === r) zoom.reset(); }} aria-pressed={range === r} className={range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground"}>{r === "Live" ? "• Live · 24h" : r}</Button>
           ))}
         </div>
         <div className="flex items-center gap-1">
         <span className="mr-2 font-mono text-xs text-muted-foreground" aria-live="polite">{zoom.scale.toFixed(1)}×</span>
         <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in" disabled={ts.isLoading || zoom.scale >= 48} onClick={() => zoom.changeZoom(1.5)}><ZoomIn /></Button>
         <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out" disabled={zoom.scale <= 1} onClick={() => zoom.changeZoom(1 / 1.5)}><ZoomOut /></Button>
-        <Button variant="ghost" size="icon" aria-label="Reset graph zoom" title="Reset graph zoom" disabled={zoom.scale <= 1} onClick={zoom.reset}><RotateCcw /></Button>
+        <Button variant="ghost" size="icon" aria-label="Reset graph zoom" title="Reset graph zoom" disabled={!zoom.isTransformed} onClick={() => { zoom.reset(); setSelectedTime(null); setPinned(false); }}><RotateCcw /></Button>
         <Popover>
           <PopoverTrigger asChild><Button variant="outline" size="icon" aria-label="Chart settings" title="Chart settings"><Settings2 /></Button></PopoverTrigger>
           <PopoverContent align="end" className="w-64 space-y-4">
@@ -208,7 +220,32 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
       {(range === "5Y" || range === "All") && <p className="mb-2 text-xs text-muted-foreground">The price source provides up to 365 daily points, so this shows the last year.</p>}
       {ts.isLoading ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Loading chart…</div> : ts.isError ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Prices unavailable. <Button variant="outline" onClick={() => ts.refetch()}>Retry graph</Button></div> : (
         <>
-          <div ref={zoom.ref} role="region" aria-label="Interactive price and volume graphs" className="touch-none select-none cursor-grab active:cursor-grabbing">
+          <div className="mb-2 grid min-h-20 grid-cols-2 gap-x-4 gap-y-1 border-y border-border py-2 font-mono text-xs sm:min-h-12 sm:grid-cols-5" aria-label="Selected observation" aria-live="polite">
+            <span className="col-span-2 text-muted-foreground sm:col-span-1">{selected ? new Date(selected.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</span>
+            <span className="text-up">Buy {fmt(selected?.high ?? null)}</span>
+            <span className="text-down">Sell {fmt(selected?.low ?? null)}</span>
+            <span className="text-up">Buy vol {fmt(selected?.buyVol ?? null)}</span>
+            <span className="text-down">Sell vol {fmt(selected ? -selected.sellVol : null)}</span>
+          </div>
+          <div ref={zoom.ref} role="region" aria-label="Interactive price and volume graphs" data-view-start={zoom.domain[0]} data-view-end={zoom.domain[1]} className="touch-none select-none cursor-grab active:cursor-grabbing"
+            onPointerDown={(event) => {
+              pointers.current.add(event.pointerId);
+              if (pointers.current.size > 1 && gesture.current) gesture.current.multi = true;
+              else gesture.current = { x: event.clientX, y: event.clientY, moved: false, multi: false };
+            }}
+            onPointerMove={(event) => {
+              const current = gesture.current;
+              if (pointers.current.has(event.pointerId) && current && Math.hypot(event.clientX - current.x, event.clientY - current.y) > 6) current.moved = true;
+              if (!pinned && !pointers.current.size && event.pointerType === "mouse") selectAt(event.clientX);
+            }}
+            onPointerUp={(event) => {
+              const current = gesture.current;
+              if (current && !current.moved && !current.multi) { selectAt(event.clientX); setPinned(true); }
+              pointers.current.delete(event.pointerId);
+              if (!pointers.current.size) gesture.current = null;
+            }}
+            onPointerCancel={(event) => { pointers.current.delete(event.pointerId); if (!pointers.current.size) gesture.current = null; }}
+            onPointerLeave={() => { if (!pinned) setSelectedTime(null); }}>
           <div className="h-[360px] sm:h-[440px]">
             <ResponsiveContainer>
               <ComposedChart data={chart} syncId="px" syncMethod="value" margin={{ right: 0 }}>
@@ -216,7 +253,7 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
                 <XAxis dataKey="t" type="number" domain={zoom.domain} allowDataOverflow tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
                 <YAxis stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(v, true)} domain={priceDomain} allowDataOverflow width={60} />
                 <YAxis yAxisId="right" orientation="right" stroke="var(--muted-foreground)" fontSize={11} tickFormatter={(v) => fmt(v, true)} domain={priceDomain} allowDataOverflow width={60} />
-                <Tooltip {...tip} formatter={(v: number, nm) => [fmt(v), nm]} />
+                {selected && <ReferenceLine x={selected.t} stroke="var(--muted-foreground)" strokeDasharray="3 3" />}
                 {showMargin && high != null && <ReferenceLine y={high} stroke="var(--up)" strokeDasharray="4 4" />}
                 {showMargin && low != null && <ReferenceLine y={low} stroke="var(--down)" strokeDasharray="4 4" />}
                 <Line dataKey="high" hide={!showBuy} name="Buy price" stroke="var(--up)" dot={false} strokeWidth={1.5} connectNulls isAnimationActive={false} />
@@ -231,7 +268,8 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
                 <XAxis dataKey="t" type="number" domain={zoom.domain} allowDataOverflow tickFormatter={fmtTime} stroke="var(--muted-foreground)" fontSize={11} minTickGap={40} />
                 <YAxis stroke="var(--muted-foreground)" fontSize={11} domain={[-volumeMax, volumeMax]} tickFormatter={(v) => fmt(Math.abs(v), true)} width={60} />
                 <YAxis yAxisId="right" orientation="right" stroke="var(--muted-foreground)" fontSize={11} domain={[-volumeMax, volumeMax]} tickFormatter={(v) => fmt(Math.abs(v), true)} width={60} />
-                <Tooltip {...tip} formatter={(v: number, nm) => [fmt(Math.abs(v)), nm]} />
+                <ReferenceLine y={0} stroke="var(--muted-foreground)" />
+                {selected && <ReferenceLine x={selected.t} stroke="var(--muted-foreground)" strokeDasharray="3 3" />}
                 <Bar dataKey="buyVol" name="Buy volume" stackId="v" fill="var(--up)" isAnimationActive={false} />
                 <Bar dataKey="sellVol" name="Sell volume" stackId="v" fill="var(--down)" isAnimationActive={false} />
               </ComposedChart>
