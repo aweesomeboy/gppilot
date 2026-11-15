@@ -26,9 +26,13 @@ export function useChartZoom(domain: [number, number], resetKey: string) {
       });
     behavior.current = controller;
     selection.call(controller).call(controller.transform, zoomIdentity);
+    let previousWidth = element.clientWidth;
     const observer = new ResizeObserver(() => {
       controller.translateExtent([[60, 0], [Math.max(61, element.clientWidth - 60), element.clientHeight]]);
-      selection.call(controller.transform, zoomIdentity);
+      if (element.clientWidth !== previousWidth) {
+        previousWidth = element.clientWidth;
+        selection.call(controller.transform, zoomIdentity);
+      }
     });
     observer.observe(element);
     return () => {

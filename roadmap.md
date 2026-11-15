@@ -1,5 +1,5 @@
 # Roadmap
-- [ ] Match osrs.exchange graph layout, settings, synchronized zoom, and visible-range scaling; verify interactions
+- [x] Match osrs.exchange graph layout, settings, synchronized zoom, and visible-range scaling; verify interactions
 - [x] Fix Live graphs to show 24 hours with synchronized wheel, touch, and button zoom/pan; verify desktop and phone
 - [x] AI Gateway summary above screener results using current profit, volume, and momentum; verify real generation and mobile layout
 - [x] Replace raw filter grid with quick presets, removable active pills, and collapsed advanced ranges; verify desktop and mobile interactions
