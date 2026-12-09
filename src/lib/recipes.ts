@@ -1,4 +1,5 @@
 import wikiSnapshot from "./wiki-recipes.json";
+import { SET_RECIPES } from "./set-recipes";
 
 export type Recipe = {
   name: string;
@@ -171,7 +172,8 @@ const importedRecipes: Recipe[] = wikiSnapshot.recipes.map((raw) => {
 
 const labels = new Set<string>();
 export const RECIPES: Recipe[] = [
-  ...LEGACY_RECIPES.filter((recipe) => recipe.category === "Decanting" || recipe.category === "Sets").map((recipe) => ({ ...recipe, source: `https://oldschool.runescape.wiki/w/${encodeURIComponent(recipe.category === "Decanting" ? "Bob_Barter_(herbs)" : recipe.outputs[0]?.name.replaceAll(" ", "_") ?? "Item_sets")}` })),
+  ...LEGACY_RECIPES.filter((recipe) => recipe.category === "Decanting").map((recipe) => ({ ...recipe, source: "https://oldschool.runescape.wiki/w/Bob_Barter_(herbs)" })),
+  ...SET_RECIPES,
   ...importedRecipes,
 ].map((recipe) => {
   let name = recipe.name;

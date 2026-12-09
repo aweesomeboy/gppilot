@@ -1,0 +1,1185 @@
+{
+  "source": "https://oldschool.runescape.wiki/w/Item_set",
+  "license": "CC BY-NC-SA 3.0",
+  "sets": [
+    {
+      "name": "Bronze set (lg)",
+      "components": [
+        "Bronze full helm",
+        "Bronze platebody",
+        "Bronze platelegs",
+        "Bronze kiteshield"
+      ]
+    },
+    {
+      "name": "Iron set (lg)",
+      "components": [
+        "Iron full helm",
+        "Iron platebody",
+        "Iron platelegs",
+        "Iron kiteshield"
+      ]
+    },
+    {
+      "name": "Steel set (lg)",
+      "components": [
+        "Steel full helm",
+        "Steel platebody",
+        "Steel platelegs",
+        "Steel kiteshield"
+      ]
+    },
+    {
+      "name": "Black set (lg)",
+      "components": [
+        "Black full helm",
+        "Black platebody",
+        "Black platelegs",
+        "Black kiteshield"
+      ]
+    },
+    {
+      "name": "Mithril set (lg)",
+      "components": [
+        "Mithril full helm",
+        "Mithril platebody",
+        "Mithril platelegs",
+        "Mithril kiteshield"
+      ]
+    },
+    {
+      "name": "Adamant set (lg)",
+      "components": [
+        "Adamant full helm",
+        "Adamant platebody",
+        "Adamant platelegs",
+        "Adamant kiteshield"
+      ]
+    },
+    {
+      "name": "Rune armour set (lg)",
+      "components": [
+        "Rune full helm",
+        "Rune platebody",
+        "Rune platelegs",
+        "Rune kiteshield"
+      ]
+    },
+    {
+      "name": "Dragon armour set (lg)",
+      "components": [
+        "Dragon full helm",
+        "Dragon platebody",
+        "Dragon platelegs",
+        "Dragon kiteshield"
+      ]
+    },
+    {
+      "name": "Bronze gold-trimmed set (lg)",
+      "components": [
+        "Bronze full helm (g)",
+        "Bronze platebody (g)",
+        "Bronze platelegs (g)",
+        "Bronze kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Iron gold-trimmed set (lg)",
+      "components": [
+        "Iron full helm (g)",
+        "Iron platebody (g)",
+        "Iron platelegs (g)",
+        "Iron kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Steel gold-trimmed set (lg)",
+      "components": [
+        "Steel full helm (g)",
+        "Steel platebody (g)",
+        "Steel platelegs (g)",
+        "Steel kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Black gold-trimmed set (lg)",
+      "components": [
+        "Black full helm (g)",
+        "Black platebody (g)",
+        "Black platelegs (g)",
+        "Black kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Mithril gold-trimmed set (lg)",
+      "components": [
+        "Mithril full helm (g)",
+        "Mithril platebody (g)",
+        "Mithril platelegs (g)",
+        "Mithril kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Adamant gold-trimmed set (lg)",
+      "components": [
+        "Adamant full helm (g)",
+        "Adamant platebody (g)",
+        "Adamant platelegs (g)",
+        "Adamant kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Rune gold-trimmed set (lg)",
+      "components": [
+        "Rune full helm (g)",
+        "Rune platebody (g)",
+        "Rune platelegs (g)",
+        "Rune kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Gilded armour set (lg)",
+      "components": [
+        "Gilded full helm",
+        "Gilded platebody",
+        "Gilded platelegs",
+        "Gilded kiteshield"
+      ]
+    },
+    {
+      "name": "Bronze trimmed set (lg)",
+      "components": [
+        "Bronze full helm (t)",
+        "Bronze platebody (t)",
+        "Bronze platelegs (t)",
+        "Bronze kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Iron trimmed set (lg)",
+      "components": [
+        "Iron full helm (t)",
+        "Iron platebody (t)",
+        "Iron platelegs (t)",
+        "Iron kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Steel trimmed set (lg)",
+      "components": [
+        "Steel full helm (t)",
+        "Steel platebody (t)",
+        "Steel platelegs (t)",
+        "Steel kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Black trimmed set (lg)",
+      "components": [
+        "Black full helm (t)",
+        "Black platebody (t)",
+        "Black platelegs (t)",
+        "Black kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Mithril trimmed set (lg)",
+      "components": [
+        "Mithril full helm (t)",
+        "Mithril platebody (t)",
+        "Mithril platelegs (t)",
+        "Mithril kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Adamant trimmed set (lg)",
+      "components": [
+        "Adamant full helm (t)",
+        "Adamant platebody (t)",
+        "Adamant platelegs (t)",
+        "Adamant kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Rune trimmed set (lg)",
+      "components": [
+        "Rune full helm (t)",
+        "Rune platebody (t)",
+        "Rune platelegs (t)",
+        "Rune kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Guthix armour set (lg)",
+      "components": [
+        "Guthix full helm",
+        "Guthix platebody",
+        "Guthix platelegs",
+        "Guthix kiteshield"
+      ]
+    },
+    {
+      "name": "Saradomin armour set (lg)",
+      "components": [
+        "Saradomin full helm",
+        "Saradomin platebody",
+        "Saradomin platelegs",
+        "Saradomin kiteshield"
+      ]
+    },
+    {
+      "name": "Zamorak armour set (lg)",
+      "components": [
+        "Zamorak full helm",
+        "Zamorak platebody",
+        "Zamorak platelegs",
+        "Zamorak kiteshield"
+      ]
+    },
+    {
+      "name": "Ancient rune armour set (lg)",
+      "components": [
+        "Ancient full helm",
+        "Ancient platebody",
+        "Ancient platelegs",
+        "Ancient kiteshield"
+      ]
+    },
+    {
+      "name": "Armadyl rune armour set (lg)",
+      "components": [
+        "Armadyl full helm",
+        "Armadyl platebody",
+        "Armadyl platelegs",
+        "Armadyl kiteshield"
+      ]
+    },
+    {
+      "name": "Bandos rune armour set (lg)",
+      "components": [
+        "Bandos full helm",
+        "Bandos platebody",
+        "Bandos platelegs",
+        "Bandos kiteshield"
+      ]
+    },
+    {
+      "name": "Bronze set (sk)",
+      "components": [
+        "Bronze full helm",
+        "Bronze platebody",
+        "Bronze plateskirt",
+        "Bronze kiteshield"
+      ]
+    },
+    {
+      "name": "Iron set (sk)",
+      "components": [
+        "Iron full helm",
+        "Iron platebody",
+        "Iron plateskirt",
+        "Iron kiteshield"
+      ]
+    },
+    {
+      "name": "Steel set (sk)",
+      "components": [
+        "Steel full helm",
+        "Steel platebody",
+        "Steel plateskirt",
+        "Steel kiteshield"
+      ]
+    },
+    {
+      "name": "Black set (sk)",
+      "components": [
+        "Black full helm",
+        "Black platebody",
+        "Black plateskirt",
+        "Black kiteshield"
+      ]
+    },
+    {
+      "name": "Mithril set (sk)",
+      "components": [
+        "Mithril full helm",
+        "Mithril platebody",
+        "Mithril plateskirt",
+        "Mithril kiteshield"
+      ]
+    },
+    {
+      "name": "Adamant set (sk)",
+      "components": [
+        "Adamant full helm",
+        "Adamant platebody",
+        "Adamant plateskirt",
+        "Adamant kiteshield"
+      ]
+    },
+    {
+      "name": "Rune armour set (sk)",
+      "components": [
+        "Rune full helm",
+        "Rune platebody",
+        "Rune plateskirt",
+        "Rune kiteshield"
+      ]
+    },
+    {
+      "name": "Dragon armour set (sk)",
+      "components": [
+        "Dragon full helm",
+        "Dragon platebody",
+        "Dragon plateskirt",
+        "Dragon kiteshield"
+      ]
+    },
+    {
+      "name": "Bronze gold-trimmed set (sk)",
+      "components": [
+        "Bronze full helm (g)",
+        "Bronze platebody (g)",
+        "Bronze plateskirt (g)",
+        "Bronze kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Iron gold-trimmed set (sk)",
+      "components": [
+        "Iron full helm (g)",
+        "Iron platebody (g)",
+        "Iron plateskirt (g)",
+        "Iron kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Steel gold-trimmed set (sk)",
+      "components": [
+        "Steel full helm (g)",
+        "Steel platebody (g)",
+        "Steel plateskirt (g)",
+        "Steel kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Black gold-trimmed set (sk)",
+      "components": [
+        "Black full helm (g)",
+        "Black platebody (g)",
+        "Black plateskirt (g)",
+        "Black kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Mithril gold-trimmed set (sk)",
+      "components": [
+        "Mithril full helm (g)",
+        "Mithril platebody (g)",
+        "Mithril plateskirt (g)",
+        "Mithril kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Adamant gold-trimmed set (sk)",
+      "components": [
+        "Adamant full helm (g)",
+        "Adamant platebody (g)",
+        "Adamant plateskirt (g)",
+        "Adamant kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Rune gold-trimmed set (sk)",
+      "components": [
+        "Rune full helm (g)",
+        "Rune platebody (g)",
+        "Rune plateskirt (g)",
+        "Rune kiteshield (g)"
+      ]
+    },
+    {
+      "name": "Gilded armour set (sk)",
+      "components": [
+        "Gilded full helm",
+        "Gilded platebody",
+        "Gilded plateskirt",
+        "Gilded kiteshield"
+      ]
+    },
+    {
+      "name": "Bronze trimmed set (sk)",
+      "components": [
+        "Bronze full helm (t)",
+        "Bronze platebody (t)",
+        "Bronze plateskirt (t)",
+        "Bronze kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Iron trimmed set (sk)",
+      "components": [
+        "Iron full helm (t)",
+        "Iron platebody (t)",
+        "Iron plateskirt (t)",
+        "Iron kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Steel trimmed set (sk)",
+      "components": [
+        "Steel full helm (t)",
+        "Steel platebody (t)",
+        "Steel plateskirt (t)",
+        "Steel kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Black trimmed set (sk)",
+      "components": [
+        "Black full helm (t)",
+        "Black platebody (t)",
+        "Black plateskirt (t)",
+        "Black kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Mithril trimmed set (sk)",
+      "components": [
+        "Mithril full helm (t)",
+        "Mithril platebody (t)",
+        "Mithril plateskirt (t)",
+        "Mithril kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Adamant trimmed set (sk)",
+      "components": [
+        "Adamant full helm (t)",
+        "Adamant platebody (t)",
+        "Adamant plateskirt (t)",
+        "Adamant kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Rune trimmed set (sk)",
+      "components": [
+        "Rune full helm (t)",
+        "Rune platebody (t)",
+        "Rune plateskirt (t)",
+        "Rune kiteshield (t)"
+      ]
+    },
+    {
+      "name": "Guthix armour set (sk)",
+      "components": [
+        "Guthix full helm",
+        "Guthix platebody",
+        "Guthix plateskirt",
+        "Guthix kiteshield"
+      ]
+    },
+    {
+      "name": "Saradomin armour set (sk)",
+      "components": [
+        "Saradomin full helm",
+        "Saradomin platebody",
+        "Saradomin plateskirt",
+        "Saradomin kiteshield"
+      ]
+    },
+    {
+      "name": "Zamorak armour set (sk)",
+      "components": [
+        "Zamorak full helm",
+        "Zamorak platebody",
+        "Zamorak plateskirt",
+        "Zamorak kiteshield"
+      ]
+    },
+    {
+      "name": "Ancient rune armour set (sk)",
+      "components": [
+        "Ancient full helm",
+        "Ancient platebody",
+        "Ancient plateskirt",
+        "Ancient kiteshield"
+      ]
+    },
+    {
+      "name": "Armadyl rune armour set (sk)",
+      "components": [
+        "Armadyl full helm",
+        "Armadyl platebody",
+        "Armadyl plateskirt",
+        "Armadyl kiteshield"
+      ]
+    },
+    {
+      "name": "Bandos rune armour set (sk)",
+      "components": [
+        "Bandos full helm",
+        "Bandos platebody",
+        "Bandos plateskirt",
+        "Bandos kiteshield"
+      ]
+    },
+    {
+      "name": "Initiate harness m",
+      "components": [
+        "Initiate sallet",
+        "Initiate hauberk",
+        "Initiate cuisse"
+      ]
+    },
+    {
+      "name": "Proselyte harness m",
+      "components": [
+        "Proselyte sallet",
+        "Proselyte hauberk",
+        "Proselyte cuisse"
+      ]
+    },
+    {
+      "name": "Proselyte harness f",
+      "components": [
+        "Proselyte sallet",
+        "Proselyte hauberk",
+        "Proselyte tasset"
+      ]
+    },
+    {
+      "name": "Green dragonhide set",
+      "components": [
+        "Green d'hide body",
+        "Green d'hide chaps",
+        "Green d'hide vambraces"
+      ]
+    },
+    {
+      "name": "Gilded dragonhide set",
+      "components": [
+        "Gilded d'hide body",
+        "Gilded d'hide chaps",
+        "Gilded d'hide vambraces"
+      ]
+    },
+    {
+      "name": "Blue dragonhide set",
+      "components": [
+        "Blue d'hide body",
+        "Blue d'hide chaps",
+        "Blue d'hide vambraces"
+      ]
+    },
+    {
+      "name": "Red dragonhide set",
+      "components": [
+        "Red d'hide body",
+        "Red d'hide chaps",
+        "Red d'hide vambraces"
+      ]
+    },
+    {
+      "name": "Black dragonhide set",
+      "components": [
+        "Black d'hide body",
+        "Black d'hide chaps",
+        "Black d'hide vambraces"
+      ]
+    },
+    {
+      "name": "Guthix dragonhide set",
+      "components": [
+        "Guthix coif",
+        "Guthix d'hide body",
+        "Guthix chaps",
+        "Guthix bracers"
+      ]
+    },
+    {
+      "name": "Saradomin dragonhide set",
+      "components": [
+        "Saradomin coif",
+        "Saradomin d'hide body",
+        "Saradomin chaps",
+        "Saradomin bracers"
+      ]
+    },
+    {
+      "name": "Zamorak dragonhide set",
+      "components": [
+        "Zamorak coif",
+        "Zamorak d'hide body",
+        "Zamorak chaps",
+        "Zamorak bracers"
+      ]
+    },
+    {
+      "name": "Ancient dragonhide set",
+      "components": [
+        "Ancient coif",
+        "Ancient d'hide body",
+        "Ancient chaps",
+        "Ancient bracers"
+      ]
+    },
+    {
+      "name": "Armadyl dragonhide set",
+      "components": [
+        "Armadyl coif",
+        "Armadyl d'hide body",
+        "Armadyl chaps",
+        "Armadyl bracers"
+      ]
+    },
+    {
+      "name": "Bandos dragonhide set",
+      "components": [
+        "Bandos coif",
+        "Bandos d'hide body",
+        "Bandos chaps",
+        "Bandos bracers"
+      ]
+    },
+    {
+      "name": "Ahrim's armour set",
+      "components": [
+        "Ahrim's hood",
+        "Ahrim's robetop",
+        "Ahrim's robeskirt",
+        "Ahrim's staff"
+      ]
+    },
+    {
+      "name": "Dharok's armour set",
+      "components": [
+        "Dharok's helm",
+        "Dharok's platebody",
+        "Dharok's platelegs",
+        "Dharok's greataxe"
+      ]
+    },
+    {
+      "name": "Guthan's armour set",
+      "components": [
+        "Guthan's helm",
+        "Guthan's platebody",
+        "Guthan's chainskirt",
+        "Guthan's warspear"
+      ]
+    },
+    {
+      "name": "Karil's armour set",
+      "components": [
+        "Karil's coif",
+        "Karil's leathertop",
+        "Karil's leatherskirt",
+        "Karil's crossbow"
+      ]
+    },
+    {
+      "name": "Torag's armour set",
+      "components": [
+        "Torag's helm",
+        "Torag's platebody",
+        "Torag's platelegs",
+        "Torag's hammers"
+      ]
+    },
+    {
+      "name": "Verac's armour set",
+      "components": [
+        "Verac's helm",
+        "Verac's brassard",
+        "Verac's plateskirt",
+        "Verac's flail"
+      ]
+    },
+    {
+      "name": "Mystic set (blue)",
+      "components": [
+        "Mystic hat",
+        "Mystic robe top",
+        "Mystic robe bottom",
+        "Mystic gloves",
+        "Mystic boots"
+      ]
+    },
+    {
+      "name": "Mystic set (light)",
+      "components": [
+        "Mystic hat (light)",
+        "Mystic robe top (light)",
+        "Mystic robe bottom (light)",
+        "Mystic gloves (light)",
+        "Mystic boots (light)"
+      ]
+    },
+    {
+      "name": "Mystic set (dark)",
+      "components": [
+        "Mystic hat (dark)",
+        "Mystic robe top (dark)",
+        "Mystic robe bottom (dark)",
+        "Mystic gloves (dark)",
+        "Mystic boots (dark)"
+      ]
+    },
+    {
+      "name": "Mystic set (dusk)",
+      "components": [
+        "Mystic hat (dusk)",
+        "Mystic robe top (dusk)",
+        "Mystic robe bottom (dusk)",
+        "Mystic gloves (dusk)",
+        "Mystic boots (dusk)"
+      ]
+    },
+    {
+      "name": "Book of Balance page set",
+      "components": [
+        "Guthix page 1",
+        "Guthix page 2",
+        "Guthix page 3",
+        "Guthix page 4"
+      ]
+    },
+    {
+      "name": "Holy book page set",
+      "components": [
+        "Saradomin page 1",
+        "Saradomin page 2",
+        "Saradomin page 3",
+        "Saradomin page 4"
+      ]
+    },
+    {
+      "name": "Unholy book page set",
+      "components": [
+        "Zamorak page 1",
+        "Zamorak page 2",
+        "Zamorak page 3",
+        "Zamorak page 4"
+      ]
+    },
+    {
+      "name": "Book of Darkness page set",
+      "components": [
+        "Ancient page 1",
+        "Ancient page 2",
+        "Ancient page 3",
+        "Ancient page 4"
+      ]
+    },
+    {
+      "name": "Book of Law page set",
+      "components": [
+        "Armadyl page 1",
+        "Armadyl page 2",
+        "Armadyl page 3",
+        "Armadyl page 4"
+      ]
+    },
+    {
+      "name": "Book of War page set",
+      "components": [
+        "Bandos page 1",
+        "Bandos page 2",
+        "Bandos page 3",
+        "Bandos page 4"
+      ]
+    },
+    {
+      "name": "Blood Moon armour set",
+      "components": [
+        "Blood Moon helm",
+        "Blood Moon chestplate",
+        "Blood Moon tassets",
+        "Dual macuahuitl"
+      ]
+    },
+    {
+      "name": "Blue Moon armour set",
+      "components": [
+        "Blue Moon helm",
+        "Blue Moon chestplate",
+        "Blue Moon tassets",
+        "Blue Moon spear"
+      ]
+    },
+    {
+      "name": "Eclipse Moon armour set",
+      "components": [
+        "Eclipse Moon helm",
+        "Eclipse Moon chestplate",
+        "Eclipse Moon tassets",
+        "Eclipse atlatl"
+      ]
+    },
+    {
+      "name": "Spined armour set",
+      "components": [
+        "Spined helm",
+        "Spined body",
+        "Spined chaps",
+        "Spined gloves",
+        "Spined boots"
+      ]
+    },
+    {
+      "name": "Rock-shell armour set",
+      "components": [
+        "Rock-shell helm",
+        "Rock-shell plate",
+        "Rock-shell legs",
+        "Spined gloves",
+        "Spined boots"
+      ]
+    },
+    {
+      "name": "Skeletal armour set",
+      "components": [
+        "Skeletal helm",
+        "Skeletal top",
+        "Skeletal bottoms",
+        "Skeletal gloves",
+        "Skeletal boots"
+      ]
+    },
+    {
+      "name": "Dwarf cannon set",
+      "components": [
+        "Cannon base",
+        "Cannon stand",
+        "Cannon barrels",
+        "Cannon furnace"
+      ]
+    },
+    {
+      "name": "Combat potion set",
+      "components": [
+        "Attack potion(4)",
+        "Strength potion(4)",
+        "Defence potion(4)"
+      ]
+    },
+    {
+      "name": "Super potion set",
+      "components": [
+        "Super attack(4)",
+        "Super strength(4)",
+        "Super defence(4)"
+      ]
+    },
+    {
+      "name": "Partyhat set",
+      "components": [
+        "Red partyhat",
+        "Yellow partyhat",
+        "Blue partyhat",
+        "Purple partyhat",
+        "Green partyhat",
+        "White partyhat"
+      ]
+    },
+    {
+      "name": "Halloween mask set",
+      "components": [
+        "Red halloween mask",
+        "Green halloween mask",
+        "Blue halloween mask"
+      ]
+    },
+    {
+      "name": "Ancestral robes set",
+      "components": [
+        "Ancestral hat",
+        "Ancestral robe top",
+        "Ancestral robe bottom"
+      ]
+    },
+    {
+      "name": "Inquisitor's armour set",
+      "components": [
+        "Inquisitor's great helm",
+        "Inquisitor's hauberk",
+        "Inquisitor's plateskirt"
+      ]
+    },
+    {
+      "name": "Dagon'hai robes set",
+      "components": [
+        "Dagon'hai hat",
+        "Dagon'hai robe top",
+        "Dagon'hai robe bottom"
+      ]
+    },
+    {
+      "name": "Justiciar armour set",
+      "components": [
+        "Justiciar faceguard",
+        "Justiciar chestguard",
+        "Justiciar legguards"
+      ]
+    },
+    {
+      "name": "Oathplate armour set",
+      "components": [
+        "Oathplate helm",
+        "Oathplate chest",
+        "Oathplate legs"
+      ]
+    },
+    {
+      "name": "Obsidian armour set",
+      "components": [
+        "Obsidian helmet",
+        "Obsidian platebody",
+        "Obsidian platelegs"
+      ]
+    },
+    {
+      "name": "Sunfire fanatic armour set",
+      "components": [
+        "Sunfire fanatic helm",
+        "Sunfire fanatic cuirass",
+        "Sunfire fanatic chausses"
+      ]
+    },
+    {
+      "name": "Dragonstone armour set",
+      "components": [
+        "Dragonstone full helm",
+        "Dragonstone platebody",
+        "Dragonstone platelegs",
+        "Dragonstone gauntlets",
+        "Dragonstone boots"
+      ]
+    },
+    {
+      "name": "Masori armour set (f)",
+      "components": [
+        "Masori mask (f)",
+        "Masori body (f)",
+        "Masori chaps (f)"
+      ]
+    },
+    {
+      "name": "Torva armour set",
+      "components": [
+        "Torva full helm",
+        "Torva platebody",
+        "Torva platelegs"
+      ]
+    },
+    {
+      "name": "Virtus armour set",
+      "components": [
+        "Virtus mask",
+        "Virtus robe top",
+        "Virtus robe bottom"
+      ]
+    },
+    {
+      "name": "Swampbark armour set",
+      "components": [
+        "Swampbark helm",
+        "Swampbark body",
+        "Swampbark legs",
+        "Swampbark gauntlets",
+        "Swampbark boots"
+      ]
+    },
+    {
+      "name": "Bloodbark armour set",
+      "components": [
+        "Bloodbark helm",
+        "Bloodbark body",
+        "Bloodbark legs",
+        "Bloodbark gauntlets",
+        "Bloodbark boots"
+      ]
+    },
+    {
+      "name": "Mixed hide armour set",
+      "components": [
+        "Mixed hide top",
+        "Mixed hide legs",
+        "Mixed hide boots",
+        "Mixed hide cape"
+      ]
+    },
+    {
+      "name": "Hueycoatl hide armour set",
+      "components": [
+        "Hueycoatl hide coif",
+        "Hueycoatl hide body",
+        "Hueycoatl hide chaps",
+        "Hueycoatl hide vambraces"
+      ]
+    },
+    {
+      "name": "Twisted relic hunter (t1) armour set",
+      "components": [
+        "Twisted hat (t1)",
+        "Twisted coat (t1)",
+        "Twisted trousers (t1)",
+        "Twisted boots (t1)"
+      ]
+    },
+    {
+      "name": "Twisted relic hunter (t2) armour set",
+      "components": [
+        "Twisted hat (t2)",
+        "Twisted coat (t2)",
+        "Twisted trousers (t2)",
+        "Twisted boots (t2)"
+      ]
+    },
+    {
+      "name": "Twisted relic hunter (t3) armour set",
+      "components": [
+        "Twisted hat (t3)",
+        "Twisted coat (t3)",
+        "Twisted trousers (t3)",
+        "Twisted boots (t3)"
+      ]
+    },
+    {
+      "name": "Trailblazer relic hunter (t1) armour set",
+      "components": [
+        "Trailblazer hood (t1)",
+        "Trailblazer top (t1)",
+        "Trailblazer trousers (t1)",
+        "Trailblazer boots (t1)"
+      ]
+    },
+    {
+      "name": "Trailblazer relic hunter (t2) armour set",
+      "components": [
+        "Trailblazer hood (t2)",
+        "Trailblazer top (t2)",
+        "Trailblazer trousers (t2)",
+        "Trailblazer boots (t2)"
+      ]
+    },
+    {
+      "name": "Trailblazer relic hunter (t3) armour set",
+      "components": [
+        "Trailblazer hood (t3)",
+        "Trailblazer top (t3)",
+        "Trailblazer trousers (t3)",
+        "Trailblazer boots (t3)"
+      ]
+    },
+    {
+      "name": "Shattered relic hunter (t1) armour set",
+      "components": [
+        "Shattered hood (t1)",
+        "Shattered top (t1)",
+        "Shattered trousers (t1)",
+        "Shattered boots (t1)"
+      ]
+    },
+    {
+      "name": "Shattered relic hunter (t2) armour set",
+      "components": [
+        "Shattered hood (t2)",
+        "Shattered top (t2)",
+        "Shattered trousers (t2)",
+        "Shattered boots (t2)"
+      ]
+    },
+    {
+      "name": "Shattered relic hunter (t3) armour set",
+      "components": [
+        "Shattered hood (t3)",
+        "Shattered top (t3)",
+        "Shattered trousers (t3)",
+        "Shattered boots (t3)"
+      ]
+    },
+    {
+      "name": "Trailblazer reloaded relic hunter (t1) armour set",
+      "components": [
+        "Trailblazer reloaded headband (t1)",
+        "Trailblazer reloaded top (t1)",
+        "Trailblazer reloaded trousers (t1)",
+        "Trailblazer reloaded boots (t1)"
+      ]
+    },
+    {
+      "name": "Trailblazer reloaded relic hunter (t2) armour set",
+      "components": [
+        "Trailblazer reloaded headband (t2)",
+        "Trailblazer reloaded top (t2)",
+        "Trailblazer reloaded trousers (t2)",
+        "Trailblazer reloaded boots (t2)"
+      ]
+    },
+    {
+      "name": "Trailblazer reloaded relic hunter (t3) armour set",
+      "components": [
+        "Trailblazer reloaded headband (t3)",
+        "Trailblazer reloaded top (t3)",
+        "Trailblazer reloaded trousers (t3)",
+        "Trailblazer reloaded boots (t3)"
+      ]
+    },
+    {
+      "name": "Raging echoes relic hunter (t1) armour set",
+      "components": [
+        "Raging echoes hat (t1)",
+        "Raging echoes top (t1)",
+        "Raging echoes robeskirt (t1)",
+        "Raging echoes boots (t1)"
+      ]
+    },
+    {
+      "name": "Raging echoes relic hunter (t2) armour set",
+      "components": [
+        "Raging echoes hat (t2)",
+        "Raging echoes top (t2)",
+        "Raging echoes robeskirt (t2)",
+        "Raging echoes boots (t2)"
+      ]
+    },
+    {
+      "name": "Raging echoes relic hunter (t3) armour set",
+      "components": [
+        "Raging echoes hat (t3)",
+        "Raging echoes top (t3)",
+        "Raging echoes robeskirt (t3)",
+        "Raging echoes boots (t3)"
+      ]
+    },
+    {
+      "name": "Demonic pacts relic hunter (t1) armour set",
+      "components": [
+        "Demonic hood (t1)",
+        "Demonic robe top (t1)",
+        "Demonic robe bottom (t1)",
+        "Demonic boots (t1)"
+      ]
+    },
+    {
+      "name": "Demonic pacts relic hunter (t2) armour set",
+      "components": [
+        "Demonic hood (t2)",
+        "Demonic robe top (t2)",
+        "Demonic robe bottom (t2)",
+        "Demonic boots (t2)"
+      ]
+    },
+    {
+      "name": "Demonic pacts relic hunter (t3) armour set",
+      "components": [
+        "Demonic hood (t3)",
+        "Demonic robe top (t3)",
+        "Demonic robe bottom (t3)",
+        "Demonic boots (t3)"
+      ]
+    }
+  ]
+}

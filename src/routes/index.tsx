@@ -1,9 +1,10 @@
 import { TimeAgo } from "@/components/TimeAgo";
 import { MarketAiSummary } from "@/components/MarketAiSummary";
+import { SetsScreener } from "@/components/SetsScreener";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { Activity, ArrowDownUp, ArrowUpDown, ChevronLeft, ChevronRight, Coins, Flame, Search, Shield, TrendingUp, Vault } from "lucide-react";
+import { Activity, ArrowDownUp, ArrowUpDown, ChevronLeft, ChevronRight, Coins, Flame, Package, Search, Shield, TrendingUp, Vault } from "lucide-react";
 import { fmt, iconUrl, marketQuery, NATURE_RUNE_ID, signed } from "@/lib/osrs";
 import { ListFilters, type FilterField } from "@/components/ListFilters";
 import { Button } from "@/components/ui/button";
@@ -14,9 +15,9 @@ import { affordableQuantity, compareNumbers, matchesRisk, screenerItems, type Bu
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
     { title: "Flipstone — OSRS Market Screener & Arbitrage Hub" },
-    { name: "description", content: "Screen live OSRS flips, high alchemy profits, Death’s Coffer savings and price surges with cash-stack, risk, volume and membership filters." },
+    { name: "description", content: "Screen live OSRS flips, making and breaking sets, high alchemy profits, Death’s Coffer savings and price surges with price, profit, volume and budget filters." },
     { property: "og:title", content: "Flipstone — OSRS Market Screener & Arbitrage Hub" },
-    { property: "og:description", content: "Live Grand Exchange opportunities across flipping, alchemy, coffer savings and market flux." },
+    { property: "og:description", content: "Live Grand Exchange opportunities across flipping, set exchanges, alchemy, coffer savings and market flux." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" },
   ] }),
   loader: ({ context }) => context.queryClient.ensureQueryData(marketQuery),
@@ -32,6 +33,7 @@ const TABS = [
   { key: "alch", label: "High Alch", icon: Flame },
   { key: "coffer", label: "Death’s Coffer", icon: Vault },
   { key: "flux", label: "Market Flux", icon: Activity },
+  { key: "sets", label: "Sets", icon: Package },
 ] as const;
 const PER_PAGE = 50;
 type Column = { key: keyof ScreenerItem; label: string; format?: "gp" | "signed" | "percent" | "number" | "spike"; tone?: boolean; hint?: string };
@@ -76,7 +78,7 @@ const selectClass = "h-9 rounded-md border border-input bg-card px-3 text-sm tex
 
 function MarketHub() {
   const { data } = useSuspenseQuery(marketQuery);
-  const [tab, setTab] = useState<MarketTab>("flips");
+  const [tab, setTab] = useState<MarketTab | "sets">("flips");
   const [q, setQ] = useState("");
   const [cashInput, setCashInput] = useState("");
   const [risk, setRisk] = useState<RiskProfile>("balanced");
@@ -98,6 +100,7 @@ function MarketHub() {
     signals: metrics.filter((m) => m.signal != null).length,
   }), [metrics]);
   const rows = useMemo(() => metrics.filter((m) => {
+    if (tab === "sets") return false;
     if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(q.toLowerCase())) return false;
     const price = tab === "flips" ? m.low : tab === "flux" ? m.high : m.buyPrice;
     if (price == null || (cash != null && price > cash)) return false;
@@ -111,9 +114,9 @@ function MarketHub() {
   }).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction)), [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
   const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const currentPage = Math.min(page, pages - 1);
-  const columns = COLUMNS[tab];
-  const chooseTab = (next: MarketTab) => {
-    setTab(next); setSort(DEFAULT_SORT[next]); setDirection(-1); setPage(0);
+  const columns = tab === "sets" ? [] : COLUMNS[tab];
+  const chooseTab = (next: MarketTab | "sets") => {
+    setTab(next); setSort(next === "sets" ? "profit" : DEFAULT_SORT[next]); setDirection(-1); setPage(0);
     setFilters((old) => ({ ...old, ranges: {} }));
   };
   const tabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -137,9 +140,10 @@ function MarketHub() {
         { label: "Flux signals", value: fmt(summary.signals), icon: Activity, cls: "text-down", sub: "≥5% move · ≥2× volume" }].map(({ label, value, icon: Icon, cls, sub }) => <div key={label} className="min-w-0 rounded-lg border border-border bg-card p-4"><div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>{label}</span><Icon className={`h-4 w-4 shrink-0 ${cls}`} /></div><div className={`mt-2 font-mono text-2xl font-semibold ${cls}`}>{value}</div><div className="mt-1 text-xs text-muted-foreground">{sub}</div></div>)}
     </div>
     <div role="tablist" aria-label="Market screeners" className="mb-5 grid grid-cols-2 gap-1 border-b border-border pb-2 sm:flex">
-      {TABS.map(({ key, label, icon: Icon }, index) => <Button key={key} id={`tab-${key}`} role="tab" aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} variant="ghost" onKeyDown={(event) => tabKey(event, index)} onClick={() => chooseTab(key)} className={`h-11 justify-start px-4 sm:justify-center ${tab === key ? "bg-gold/10 text-gold" : "text-muted-foreground"}`}><Icon />{label}<span className="hidden font-mono text-xs sm:inline">{key === "flips" ? summary.flips : key === "alch" ? summary.alchs : key === "flux" ? summary.signals : metrics.filter((m) => (m.cofferSaving ?? 0) > 0).length}</span></Button>)}
+      {TABS.map(({ key, label, icon: Icon }, index) => <Button key={key} id={`tab-${key}`} role="tab" aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} variant="ghost" onKeyDown={(event) => tabKey(event, index)} onClick={() => chooseTab(key)} className={`h-11 justify-start px-4 sm:justify-center ${tab === key ? "bg-gold/10 text-gold" : "text-muted-foreground"}`}><Icon />{label}{key !== "sets" && <span className="hidden font-mono text-xs sm:inline">{key === "flips" ? summary.flips : key === "alch" ? summary.alchs : key === "flux" ? summary.signals : metrics.filter((m) => (m.cofferSaving ?? 0) > 0).length}</span>}</Button>)}
     </div>
     <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+      {tab === "sets" ? <SetsScreener items={data.items} /> : <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <label className="relative min-w-0 flex-1 basis-64"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><input aria-label="Search market" value={q} onChange={(event) => { setQ(event.target.value); setPage(0); }} placeholder="Search items…" className="h-10 w-full rounded-md border border-input bg-card pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring" /></label>
         {tab === "flips" && <label className="flex items-center gap-2 text-sm"><Shield className="h-4 w-4 text-muted-foreground" /><select aria-label="Risk profile" value={risk} onChange={(event) => { setRisk(event.target.value as RiskProfile); setPage(0); }} className={selectClass}><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="aggressive">Aggressive</option></select></label>}
@@ -181,6 +185,7 @@ function MarketHub() {
         </table>
       </div>
       <div className="mt-4 flex items-center justify-center gap-3 text-sm"><Button variant="ghost" size="icon" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft /></Button><span className="tabular-nums">Page {currentPage + 1} of {pages}</span><Button variant="ghost" size="icon" aria-label="Next page" disabled={currentPage >= pages - 1} onClick={() => setPage(currentPage + 1)}><ChevronRight /></Button></div>
+      </>}
     </section>
   </main>;
 }
