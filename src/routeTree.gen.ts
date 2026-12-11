@@ -12,7 +12,9 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as RecipesRouteImport } from './routes/recipes'
 import { Route as ItemSlugRouteImport } from './routes/item.$slug'
+import { Route as ApiPublicAlchRouteImport } from './routes/api/public/alch'
 import { Route as ApiPublicFlipsRouteImport } from './routes/api/public/flips'
+import { Route as ApiPublicFluxRouteImport } from './routes/api/public/flux'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -29,9 +31,19 @@ const ItemSlugRoute = ItemSlugRouteImport.update({
   path: '/item/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicAlchRoute = ApiPublicAlchRouteImport.update({
+  id: '/api/public/alch',
+  path: '/api/public/alch',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicFlipsRoute = ApiPublicFlipsRouteImport.update({
   id: '/api/public/flips',
   path: '/api/public/flips',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicFluxRoute = ApiPublicFluxRouteImport.update({
+  id: '/api/public/flux',
+  path: '/api/public/flux',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -39,34 +51,61 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
+  '/api/public/flux': typeof ApiPublicFluxRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
+  '/api/public/flux': typeof ApiPublicFluxRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
+  '/api/public/flux': typeof ApiPublicFluxRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/recipes' | '/item/$slug' | '/api/public/flips'
+  fullPaths:
+    | '/'
+    | '/recipes'
+    | '/item/$slug'
+    | '/api/public/alch'
+    | '/api/public/flips'
+    | '/api/public/flux'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/recipes' | '/item/$slug' | '/api/public/flips'
-  id: '__root__' | '/' | '/recipes' | '/item/$slug' | '/api/public/flips'
+  to:
+    | '/'
+    | '/recipes'
+    | '/item/$slug'
+    | '/api/public/alch'
+    | '/api/public/flips'
+    | '/api/public/flux'
+  id:
+    | '__root__'
+    | '/'
+    | '/recipes'
+    | '/item/$slug'
+    | '/api/public/alch'
+    | '/api/public/flips'
+    | '/api/public/flux'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   RecipesRoute: typeof RecipesRoute
   ItemSlugRoute: typeof ItemSlugRoute
+  ApiPublicAlchRoute: typeof ApiPublicAlchRoute
   ApiPublicFlipsRoute: typeof ApiPublicFlipsRoute
+  ApiPublicFluxRoute: typeof ApiPublicFluxRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -92,11 +131,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ItemSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/alch': {
+      id: '/api/public/alch'
+      path: '/api/public/alch'
+      fullPath: '/api/public/alch'
+      preLoaderRoute: typeof ApiPublicAlchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/flips': {
       id: '/api/public/flips'
       path: '/api/public/flips'
       fullPath: '/api/public/flips'
       preLoaderRoute: typeof ApiPublicFlipsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/flux': {
+      id: '/api/public/flux'
+      path: '/api/public/flux'
+      fullPath: '/api/public/flux'
+      preLoaderRoute: typeof ApiPublicFluxRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -106,7 +159,9 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RecipesRoute: RecipesRoute,
   ItemSlugRoute: ItemSlugRoute,
+  ApiPublicAlchRoute: ApiPublicAlchRoute,
   ApiPublicFlipsRoute: ApiPublicFlipsRoute,
+  ApiPublicFluxRoute: ApiPublicFluxRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

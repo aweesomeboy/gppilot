@@ -52,6 +52,23 @@ export type ScreenerItem = Metrics & {
   volumeSpike: number | null; fluxChange: number | null; signal: "dump" | "pump" | null;
 };
 
+/** Shared by non-flip tabs and their public APIs; alch ranges use alchemy profit/ROI. */
+export function filterMarketTab(metrics: ScreenerItem[], tab: Exclude<MarketTab, "flips">, {
+  cash, filters, query = "", cashInvalid = false, radar = "all",
+}: Omit<FlipFilterOptions, "risk"> & { radar?: string }) {
+  return metrics.filter((m) => {
+    if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(query.toLowerCase())) return false;
+    const price = tab === "flux" ? m.high : m.buyPrice;
+    if (price == null || (cash != null && price > cash)) return false;
+    let profit = m.profit, roi = m.roi;
+    if (tab === "alch") { if (m.alchProfit == null) return false; profit = m.alchProfit; roi = m.alchRoi; }
+    if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
+    if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
+    if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
+    return matchesRanges({ ...m, profit, roi }, filters.ranges);
+  });
+}
+
 export function screenerItems(items: MarketItem[], cash: number | null = null, mode: BuyMode = "instant"): ScreenerItem[] {
   const nature = items.find((item) => item.id === NATURE_RUNE_ID)?.high ?? null;
   return allMetrics(items).map((m) => {

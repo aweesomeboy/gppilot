@@ -8,9 +8,9 @@ import { Activity, ArrowDownUp, ArrowUpDown, ChevronLeft, ChevronRight, Coins, F
 import { fmt, iconUrl, marketQuery, NATURE_RUNE_ID, signed } from "@/lib/osrs";
 import { ListFilters, type FilterField } from "@/components/ListFilters";
 import { Button } from "@/components/ui/button";
-import { emptyFilters, matchesMembership, matchesRanges } from "@/lib/list-filters";
+import { emptyFilters } from "@/lib/list-filters";
 import { Confidence, Momentum } from "@/components/Indicators";
-import { affordableQuantity, compareNumbers, filterFlips, matchesRisk, screenerItems, type BuyMode, type MarketTab, type RiskProfile, type ScreenerItem } from "@/lib/market-screener";
+import { affordableQuantity, compareNumbers, filterFlips, filterMarketTab, screenerItems, type BuyMode, type MarketTab, type RiskProfile, type ScreenerItem } from "@/lib/market-screener";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -100,18 +100,9 @@ function MarketHub() {
     signals: metrics.filter((m) => m.signal != null).length,
   }), [metrics]);
   const rows = useMemo(() => {
-    const filtered = tab === "flips" ? filterFlips(metrics, { cash, cashInvalid, risk, filters, query: q }) : metrics.filter((m) => {
-      if (tab === "sets") return false;
-      if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(q.toLowerCase())) return false;
-      const price = tab === "flux" ? m.high : m.buyPrice;
-      if (price == null || (cash != null && price > cash)) return false;
-      let profit = m.profit, roi = m.roi;
-      if (tab === "alch") { if (m.alchProfit == null) return false; profit = m.alchProfit; roi = m.alchRoi; }
-      if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
-      if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
-      if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
-      return matchesRanges({ ...m, profit, roi }, filters.ranges);
-    });
+    const filtered = tab === "sets" ? [] : tab === "flips"
+      ? filterFlips(metrics, { cash, cashInvalid, risk, filters, query: q })
+      : filterMarketTab(metrics, tab, { cash, cashInvalid, filters, query: q, radar });
     return filtered.sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction));
   }, [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
   const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));

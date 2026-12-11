@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Add public High Alch and Market Flux APIs sharing website filtering and calculations; test live JSON, validation, CORS, and site parity
 - [x] Add a public flip-suggestions API sharing the site’s filters and calculations; verify live JSON, validation, and cross-origin access
 - [x] Add main-page Sets tab with making/breaking recipes, prices, tax-adjusted profit, volume, limits, and batch breakdowns; verify desktop and phone
 - [ ] Correct graph panning at full scale, phone pinch/drag, and persistent touch price/volume details; verify real interactions
