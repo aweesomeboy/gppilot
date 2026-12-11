@@ -1,5 +1,6 @@
 import { allMetrics, NATURE_RUNE_ID, type Metrics } from "./osrs";
 import type { MarketItem } from "./osrs.functions";
+import { matchesMembership, matchesRanges, type ListFilters } from "./list-filters";
 import exclusions from "./coffer-exclusions.json";
 
 export type MarketTab = "flips" | "alch" | "coffer" | "flux";
@@ -23,6 +24,25 @@ export function matchesRisk(m: Metrics, profile: RiskProfile) {
   const conservative = profile === "conservative";
   return m.confidence >= (conservative ? 70 : 40) && m.volume >= (conservative ? 1000 : 100)
     && m.roi != null && Math.abs(m.roi) <= (conservative ? 10 : 30);
+}
+
+export type FlipFilterOptions = {
+  cash: number | null;
+  risk: RiskProfile;
+  filters: ListFilters;
+  query?: string;
+  cashInvalid?: boolean;
+};
+
+/** Shared by the market hub and public API so both expose identical flip matching. */
+export function filterFlips(metrics: ScreenerItem[], { cash, risk, filters, query = "", cashInvalid = false }: FlipFilterOptions) {
+  const search = query.toLowerCase();
+  return metrics.filter((item) => {
+    if (cashInvalid || !matchesMembership(item.members, filters.membership) || !item.name.toLowerCase().includes(search)) return false;
+    if (item.low == null || (cash != null && item.low > cash) || item.high == null || !matchesRisk(item, risk)) return false;
+    if (filters.profitable && (item.profit == null || item.profit <= 0)) return false;
+    return matchesRanges(item, filters.ranges);
+  });
 }
 
 export type ScreenerItem = Metrics & {

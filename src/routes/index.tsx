@@ -10,7 +10,7 @@ import { ListFilters, type FilterField } from "@/components/ListFilters";
 import { Button } from "@/components/ui/button";
 import { emptyFilters, matchesMembership, matchesRanges } from "@/lib/list-filters";
 import { Confidence, Momentum } from "@/components/Indicators";
-import { affordableQuantity, compareNumbers, matchesRisk, screenerItems, type BuyMode, type MarketTab, type RiskProfile, type ScreenerItem } from "@/lib/market-screener";
+import { affordableQuantity, compareNumbers, filterFlips, matchesRisk, screenerItems, type BuyMode, type MarketTab, type RiskProfile, type ScreenerItem } from "@/lib/market-screener";
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -99,19 +99,21 @@ function MarketHub() {
     alchs: metrics.filter((m) => (m.alchProfit ?? 0) > 0).length,
     signals: metrics.filter((m) => m.signal != null).length,
   }), [metrics]);
-  const rows = useMemo(() => metrics.filter((m) => {
-    if (tab === "sets") return false;
-    if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(q.toLowerCase())) return false;
-    const price = tab === "flips" ? m.low : tab === "flux" ? m.high : m.buyPrice;
-    if (price == null || (cash != null && price > cash)) return false;
-    let profit = m.profit, roi = m.roi;
-    if (tab === "flips" && (m.high == null || !matchesRisk(m, risk))) return false;
-    if (tab === "alch") { if (m.alchProfit == null) return false; profit = m.alchProfit; roi = m.alchRoi; }
-    if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
-    if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
-    if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
-    return matchesRanges({ ...m, profit, roi }, filters.ranges);
-  }).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction)), [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
+  const rows = useMemo(() => {
+    const filtered = tab === "flips" ? filterFlips(metrics, { cash, cashInvalid, risk, filters, query: q }) : metrics.filter((m) => {
+      if (tab === "sets") return false;
+      if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(q.toLowerCase())) return false;
+      const price = tab === "flux" ? m.high : m.buyPrice;
+      if (price == null || (cash != null && price > cash)) return false;
+      let profit = m.profit, roi = m.roi;
+      if (tab === "alch") { if (m.alchProfit == null) return false; profit = m.alchProfit; roi = m.alchRoi; }
+      if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
+      if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
+      if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
+      return matchesRanges({ ...m, profit, roi }, filters.ranges);
+    });
+    return filtered.sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction));
+  }, [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
   const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const currentPage = Math.min(page, pages - 1);
   const columns = tab === "sets" ? [] : COLUMNS[tab];
