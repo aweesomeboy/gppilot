@@ -33,8 +33,17 @@ npm run dev
 After publishing, all endpoints accept unauthenticated GET requests and return public market data only. CORS allows external plugins; OPTIONS returns 204. The website and APIs share their calculations and matching rules.
 
 - Flips: `https://gppilot.lovable.app/api/public/flips?cash=5000000&risk=balanced&minVolume=1000`
+- Ranked alerts: `https://gppilot.lovable.app/api/public/alerts?cash=5000000&minProfit=100&limit=10`
+- Market signals: `https://gppilot.lovable.app/api/public/alerts?types=dump,pump&minSpike=2&minChange=5&risk=aggressive`
+- Alert item selection: `https://gppilot.lovable.app/api/public/alerts?include=2,42&exclude=42`
 - High Alch: `https://gppilot.lovable.app/api/public/alch?cash=5000000&mode=instant&profitable=true&minVolume=1000`
 - Market Flux: `https://gppilot.lovable.app/api/public/flux?cash=5000000&radar=dump&minVolume=1000`
+
+### Ranked alerts
+
+`GET /api/public/alerts` is a stateless alert feed using existing shared flip/alchemy calculations and observed market signals. Optional parameters: `types=flip,alch,dump,pump` (comma-separated, default `flip,dump`), `cash` (nonnegative integer GP), `membership=all|p2p|f2p`, `risk=conservative|balanced|aggressive`, `include` and `exclude` (comma-separated unique positive item IDs, up to 200 each; exclude takes precedence), `q` (max 100 characters), `limit=1..25` (default 10), `minProfit`, `minConfidence`, `minLimit`, `minBudgetedProfit`, `minSpike`, and inclusive min/max pairs for `Roi`, `Volume`, `Price`, and `Change`. Numeric thresholds must be finite and within JavaScript's safe-number magnitude; negative profit, ROI, and change thresholds are allowed. Volume, confidence, limit, price, and spike are nonnegative; confidence is at most 100. Minimums cannot exceed maximums. Price means item buy price (patient for flips, instant for alchemy); budgeted profit means estimated profit for the affordable quantity. Active bounds exclude unknown values. Unknown, duplicate, malformed, or out-of-range parameters return 400.
+
+The response envelope is `source`, `generatedAt`, `priceUpdatedAt` (from the market snapshot), `total`, `count`, `limit`, `filters`, and `items`. `filters` returns normalized values including sorted `include` and `exclude` arrays. `total` counts all matches before applying the response limit. Each item includes `alertKey` (`type:id:roundedBuy:roundedSell`), `type`, `score`, `reason`, `id`, `name`, `slug`, full HTTPS `itemPath`, `iconUrl`, `members`, `buyPrice`, `sellPrice`, `netProfit`, `roiPercent`, `buyLimit4h`, `affordableQuantity`, `budgetedProfit`, `volume24h`, `confidence`, `signal`, `priceChangePercent`, and `volumeSpike`. `alertKey` changes when rounded buy/sell prices change; unavailable numeric values are `null`. Score combines budgeted profit, ROI, observed volume, and confidence, with additional volume-spike weighting for dump/pump alerts. Reasons state confidence and include observed price change and spike details for signals. Scoring ranks current observations; it does not predict fills, earnings, or rebounds. See [the full plugin API contract](docs/plugin-api.md#public-alerts) for scoring details and examples.
 
 ### Shared High Alch / Flux parameters
 
