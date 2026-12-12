@@ -1,3 +1,4 @@
+import { MARKET_CATEGORIES, ALCH_CATEGORIES, CATEGORY_LABELS, categorySort, type MarketCategory } from "@/lib/market-categories";
 import { TimeAgo } from "@/components/TimeAgo";
 import { MarketAiSummary } from "@/components/MarketAiSummary";
 import { SetsScreener } from "@/components/SetsScreener";
@@ -79,6 +80,7 @@ const selectClass = "h-9 rounded-md border border-input bg-card px-3 text-sm tex
 function MarketHub() {
   const { data } = useSuspenseQuery(marketQuery);
   const [tab, setTab] = useState<MarketTab | "sets">("flips");
+  const [category, setCategory] = useState<MarketCategory>("all");
   const [q, setQ] = useState("");
   const [cashInput, setCashInput] = useState("");
   const [risk, setRisk] = useState<RiskProfile>("balanced");
@@ -101,15 +103,15 @@ function MarketHub() {
   }), [metrics]);
   const rows = useMemo(() => {
     const filtered = tab === "sets" ? [] : tab === "flips"
-      ? filterFlips(metrics, { cash, cashInvalid, risk, filters, query: q })
-      : filterMarketTab(metrics, tab, { cash, cashInvalid, filters, query: q, radar });
+      ? filterFlips(metrics, { cash, cashInvalid, risk, filters, query: q, category })
+      : filterMarketTab(metrics, tab, { cash, cashInvalid, filters, query: q, radar, category });
     return filtered.sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction));
-  }, [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction]);
+  }, [metrics, tab, q, cash, cashInvalid, filters, risk, radar, sort, direction, category]);
   const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
   const currentPage = Math.min(page, pages - 1);
   const columns = tab === "sets" ? [] : COLUMNS[tab];
   const chooseTab = (next: MarketTab | "sets") => {
-    setTab(next); setSort(next === "sets" ? "profit" : DEFAULT_SORT[next]); setDirection(-1); setPage(0);
+    setCategory("all"); setRadar("all"); setTab(next); setSort(next === "sets" ? "profit" : DEFAULT_SORT[next]); setDirection(-1); setPage(0);
     setFilters((old) => ({ ...old, ranges: {} }));
   };
   const tabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -137,6 +139,19 @@ function MarketHub() {
     </div>
     <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
       {tab === "sets" ? <SetsScreener items={data.items} /> : <>
+      <div className="mb-4 grid min-w-0 gap-3 border-b border-border pb-4 sm:grid-cols-3">
+        {(tab === "flips" || tab === "alch") && <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">Category<select aria-label="Opportunity category" value={category} className={`${selectClass} w-full min-w-0`} onChange={(event) => {
+          const next = (tab === "alch" ? ALCH_CATEGORIES : MARKET_CATEGORIES).find((value) => value === event.target.value);
+          if (!next) return;
+          setCategory(next); setSort(categorySort(next, tab)); setDirection(-1); setPage(0);
+        }}>{(tab === "alch" ? ALCH_CATEGORIES : MARKET_CATEGORIES).map((key) => <option key={key} value={key}>{CATEGORY_LABELS[key]}</option>)}</select></label>}
+        <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">Sort by<select aria-label="Sort opportunities" value={sort} className={`${selectClass} w-full min-w-0`} onChange={(event) => {
+          const next = [...columns.map((column) => column.key), "name" as const, "volumeSpike" as const, "fluxChange" as const].find((key) => key === event.target.value);
+          if (next) { setSort(next); setPage(0); }
+        }}><option value="name">Item name</option>{columns.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}{tab === "flips" && <><option value="volumeSpike">Volume spike</option><option value="fluxChange">Price change</option></>}</select></label>
+        <label className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">Order<select aria-label="Sort direction" value={direction} className={`${selectClass} w-full min-w-0`} onChange={(event) => { setDirection(event.target.value === "1" ? 1 : -1); setPage(0); }}><option value="-1">Highest first</option><option value="1">Lowest first</option></select></label>
+        {category !== "all" && <div className="flex items-center gap-2 sm:col-span-3"><span className="text-xs text-gold">{CATEGORY_LABELS[category]}</span><Button variant="ghost" size="sm" onClick={() => { setCategory("all"); setSort(DEFAULT_SORT[tab]); setDirection(-1); setPage(0); }}>Clear category</Button></div>}
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <label className="relative min-w-0 flex-1 basis-64"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><input aria-label="Search market" value={q} onChange={(event) => { setQ(event.target.value); setPage(0); }} placeholder="Search items…" className="h-10 w-full rounded-md border border-input bg-card pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring" /></label>
         {tab === "flips" && <label className="flex items-center gap-2 text-sm"><Shield className="h-4 w-4 text-muted-foreground" /><select aria-label="Risk profile" value={risk} onChange={(event) => { setRisk(event.target.value as RiskProfile); setPage(0); }} className={selectClass}><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="aggressive">Aggressive</option></select></label>}
@@ -174,7 +189,7 @@ function MarketHub() {
             {tab === "flux" && <td className="px-3"><span className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${m.signal === "dump" ? "bg-down/15 text-down" : "bg-up/15 text-up"}`}>{m.signal === "dump" ? "↓ Dump" : "↑ Pump"}</span></td>}
             {columns.map((column) => <td key={column.key} className="whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums"><MarketValue item={m} column={column} tab={tab} cash={cash} /></td>)}
             <td className="whitespace-nowrap px-3 text-right text-xs text-muted-foreground"><TimeAgo t={m.lastTrade} /></td>
-          </tr>)}{rows.length === 0 && <tr><td colSpan={columns.length + (tab === "flux" ? 3 : 2)} className="p-10 text-center text-muted-foreground">{tab === "flux" ? "No radar signals match the current filters." : "No opportunities match the current filters."}<Button variant="link" onClick={() => { setFilters(emptyFilters()); setQ(""); setCashInput(""); setRisk("aggressive"); setRadar("all"); setPage(0); }}>Reset filters</Button></td></tr>}</tbody>
+          </tr>)}{rows.length === 0 && <tr><td colSpan={columns.length + (tab === "flux" ? 3 : 2)} className="p-10 text-center text-muted-foreground">{tab === "flux" ? "No radar signals match the current filters." : "No opportunities match the current filters."}<Button variant="link" onClick={() => { setFilters(emptyFilters()); setQ(""); setCashInput(""); setRisk("aggressive"); setCategory("all"); setRadar("all"); setPage(0); }}>Reset filters</Button></td></tr>}</tbody>
         </table>
       </div>
       <div className="mt-4 flex items-center justify-center gap-3 text-sm"><Button variant="ghost" size="icon" aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft /></Button><span className="tabular-nums">Page {currentPage + 1} of {pages}</span><Button variant="ghost" size="icon" aria-label="Next page" disabled={currentPage >= pages - 1} onClick={() => setPage(currentPage + 1)}><ChevronRight /></Button></div>

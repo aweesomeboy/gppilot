@@ -2,6 +2,7 @@ import { allMetrics, NATURE_RUNE_ID, type Metrics } from "./osrs";
 import type { MarketItem } from "./osrs.functions";
 import { matchesMembership, matchesRanges, type ListFilters } from "./list-filters";
 import exclusions from "./coffer-exclusions.json";
+import { matchesCategory, type MarketCategory } from "./market-categories";
 
 export type MarketTab = "flips" | "alch" | "coffer" | "flux";
 export type RiskProfile = "conservative" | "balanced" | "aggressive";
@@ -32,16 +33,17 @@ export type FlipFilterOptions = {
   filters: ListFilters;
   query?: string;
   cashInvalid?: boolean;
+  category?: MarketCategory;
 };
 
 /** Shared by the market hub and public API so both expose identical flip matching. */
-export function filterFlips(metrics: ScreenerItem[], { cash, risk, filters, query = "", cashInvalid = false }: FlipFilterOptions) {
+export function filterFlips(metrics: ScreenerItem[], { cash, risk, filters, query = "", cashInvalid = false, category = "all" }: FlipFilterOptions) {
   const search = query.toLowerCase();
   return metrics.filter((item) => {
     if (cashInvalid || !matchesMembership(item.members, filters.membership) || !item.name.toLowerCase().includes(search)) return false;
     if (item.low == null || (cash != null && item.low > cash) || item.high == null || !matchesRisk(item, risk)) return false;
     if (filters.profitable && (item.profit == null || item.profit <= 0)) return false;
-    return matchesRanges(item, filters.ranges);
+    return matchesCategory(item, category, "flips") && matchesRanges(item, filters.ranges);
   });
 }
 
@@ -54,7 +56,7 @@ export type ScreenerItem = Metrics & {
 
 /** Shared by non-flip tabs and their public APIs; alch ranges use alchemy profit/ROI. */
 export function filterMarketTab(metrics: ScreenerItem[], tab: Exclude<MarketTab, "flips">, {
-  cash, filters, query = "", cashInvalid = false, radar = "all",
+  cash, filters, query = "", cashInvalid = false, radar = "all", category = "all",
 }: Omit<FlipFilterOptions, "risk"> & { radar?: string }) {
   return metrics.filter((m) => {
     if (cashInvalid || !matchesMembership(m.members, filters.membership) || !m.name.toLowerCase().includes(query.toLowerCase())) return false;
@@ -65,7 +67,7 @@ export function filterMarketTab(metrics: ScreenerItem[], tab: Exclude<MarketTab,
     if (tab === "coffer") { if (m.cofferCredit == null || (m.cofferSaving ?? 0) <= 0) return false; profit = m.cofferSaving; roi = m.cofferDiscount; }
     if (tab === "flux" && (m.signal == null || (radar !== "all" && radar !== m.signal))) return false;
     if (tab !== "flux" && filters.profitable && (profit == null || profit <= 0)) return false;
-    return matchesRanges({ ...m, profit, roi }, filters.ranges);
+    return (tab !== "alch" || matchesCategory(m, category, "alch")) && matchesRanges({ ...m, profit, roi }, filters.ranges);
   });
 }
 

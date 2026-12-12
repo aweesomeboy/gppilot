@@ -57,3 +57,7 @@ Only radar signals are returned: last completed 5m average differs from the 24h 
 ### Responses and freshness
 
 JSON includes `source`, `priceUpdatedAt`, `total`, `count`, `limit`, `offset`, normalized `filters`, calculation `assumptions`, and `items`. Missing values are `null`; no session or API key is needed. Success responses use `max-age=15, s-maxage=60, stale-while-revalidate=60`; prices may be cached. Use `priceUpdatedAt` to assess freshness and avoid excessive polling. Invalid requests return 400 with `error` and `details`; unavailable live prices return 502. Volume, hourly earnings and limit fills are estimates, not guarantees.
+
+### Website categories and plugin integration
+
+Flips and High Alch now accept `category` with matching website presets and category-specific default sorts. Explicit `sort` overrides the default; manual filters intersect with the category. See [copy-ready Copilot instructions](docs/plugin-api.md) for the complete contract, examples, supported categories, and null/freshness handling.

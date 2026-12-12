@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ALCH_CATEGORIES, categorySort } from "./market-categories";
 import type { ListFilters } from "./list-filters";
 import { affordableQuantity, ALCH_CASTS_PER_HOUR, compareNumbers, filterMarketTab, screenerItems } from "./market-screener";
 import { iconUrl, NATURE_RUNE_ID } from "./osrs";
@@ -16,6 +17,7 @@ const common = z.object({
   offset: z.preprocess((v) => v ?? "0", numberParam.pipe(z.number().int().nonnegative().max(1_000_000))),
 });
 export const alchQuerySchema = common.extend({
+  category: z.enum(ALCH_CATEGORIES).default("all"),
   mode: z.enum(["instant", "patient"]).default("instant"),
   profitable: z.preprocess((v) => v ?? "false", z.enum(["true", "false", "1", "0"]).transform((v) => v === "true" || v === "1")),
   minPrice: numberParam.optional(), maxPrice: numberParam.optional(),
@@ -23,7 +25,7 @@ export const alchQuerySchema = common.extend({
   minRoi: numberParam.optional(), maxRoi: numberParam.optional(),
   minHourly: numberParam.optional(), maxHourly: numberParam.optional(),
   minLimit: numberParam.optional(), maxLimit: numberParam.optional(),
-  sort: z.enum(["name", "buyPrice", "highalch", "alchCost", "alchProfit", "alchRoi", "alchHourly", "limit", "alchLimitProfit", "quantity", "volume", "lastTrade"]).default("alchProfit"),
+  sort: z.enum(["name", "buyPrice", "highalch", "alchCost", "alchProfit", "alchRoi", "alchHourly", "limit", "alchLimitProfit", "quantity", "volume", "lastTrade"]).optional(),
 }).strict();
 export const fluxQuerySchema = common.extend({
   radar: z.enum(["all", "dump", "pump"]).default("all"),
@@ -82,9 +84,11 @@ function buildMarketApiPage(marketItems: MarketItem[], tab: "alch" | "flux", que
   const radar = "radar" in query ? query.radar : "all";
   const filters: ListFilters = { membership: query.membership, profitable: "profitable" in query && query.profitable,
     skill: "all", ranges: rangesFor(query, tab === "alch" ? alchRanges : fluxRanges) };
+  const category = "category" in query ? query.category : "all";
+  const sort = query.sort ?? categorySort(category, tab);
   const direction = query.direction === "asc" ? 1 : -1;
-  const rows = filterMarketTab(screenerItems(marketItems, cash, mode), tab, { cash, filters, query: query.q, radar })
-    .sort((a, b) => query.sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[query.sort], b[query.sort], direction));
+  const rows = filterMarketTab(screenerItems(marketItems, cash, mode), tab, { cash, filters, query: query.q, radar, category })
+    .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) * direction : compareNumbers(a[sort], b[sort], direction));
   const items = rows.slice(query.offset, query.offset + query.limit).map((m) => {
     const identity = { id: m.id, name: m.name, slug: m.slug, itemPath: `/item/${m.slug}`, iconUrl: iconUrl(m.icon), members: m.members,
       buyLimit4h: m.limit, volume24h: m.volume, volumePressure: m.pressure, confidence: m.confidence,
@@ -98,8 +102,8 @@ function buildMarketApiPage(marketItems: MarketItem[], tab: "alch" | "flux", que
       profitPerLimit: m.alchLimitProfit, affordableQuantity: affordableQuantity(m.alchCost, m.limit, cash) };
   });
   return { total: rows.length, count: items.length, offset: query.offset, limit: query.limit,
-    filters: { cash, membership: query.membership, search: query.q, ranges: filters.ranges, sort: query.sort, direction: query.direction,
-      ...(tab === "alch" ? { mode, profitable: filters.profitable } : { radar }) },
+    filters: { cash, membership: query.membership, search: query.q, ranges: filters.ranges, sort, direction: query.direction,
+      ...(tab === "alch" ? { mode, category, profitable: filters.profitable } : { radar }) },
     assumptions: tab === "alch" ? { natureRunePrice: marketItems.find((m) => m.id === NATURE_RUNE_ID)?.high ?? null,
       castsPerHour: ALCH_CASTS_PER_HOUR, magicLevel: 55, fireStaff: true, geTax: 0,
       note: "Hourly profit and limit fills are estimates, not guaranteed earnings." }

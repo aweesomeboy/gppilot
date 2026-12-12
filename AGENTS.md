@@ -23,3 +23,6 @@
 - Use d3-zoom for synchronized price/volume time domains and visible-window axis scaling; filter Live observations to a timestamp-based 24-hour window so sparse data never extends the selected period, and preserve zoom when toggling chart settings.
 - Keep the initial Live domain at 24 hours while allowing panning through available observations; use a shared nearest-observation crosshair for mouse and persistent touch details so dragging and pinching do not depend on chart tooltips.
 - Import GE set contents with scripts/import-wiki-sets.py and generate both directions in the shared recipe catalog; use set-screener for input-limit and budget bottlenecks so all set surfaces share pricing and no missing quote becomes free.
+
+- Keep strategy category thresholds and default sorting in browser-safe market-categories, applied by shared screeners and public APIs, so plugin presets cannot drift from the website.
+- Dehydrate and hydrate the per-request QueryClient through the router so live market observations stay identical during initial server/client rendering.
