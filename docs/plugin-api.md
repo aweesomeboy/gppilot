@@ -3,31 +3,52 @@
 Update my RuneLite plugin to use the same categories and server-side ordering as the GpPilot website.
 
 ## Connection
+
 - Production API base: `https://gppilot.lovable.app/api/public`
-- GET `/flips`, `/alch`, `/flux`. No API key or login is required.
+- GET `/flips`, `/alerts`, `/alch`, `/flux`. No API key or login is required.
 - The website changes must be published before production supports the new `category` parameter.
 
+## Public alerts
+
+`GET /alerts` is a dedicated ranked alert feed, not an alias for `/flips`. It combines the website's existing flip/alchemy calculations with observed dump/pump signals. The endpoint is stateless and requires no API key or login. Examples:
+
+- `/alerts?cash=5000000&minProfit=100&minConfidence=40&limit=10`
+- `/alerts?types=dump,pump&minSpike=2&minChange=5&risk=aggressive`
+- `/alerts?types=alch&maxPrice=50000&minRoi=5&minBudgetedProfit=10000`
+- `/alerts?include=2,42&exclude=42` (exclude takes precedence)
+
+All parameters are optional. `types` is a comma-separated unique subset of `flip,alch,dump,pump` (default: `flip,dump`). `cash` is a nonnegative integer GP budget. `membership=all|p2p|f2p` and `risk=conservative|balanced|aggressive` default to `all` and `balanced`; risk applies to flips, dumps, and pumps, not alchemy. `q` searches item names and is limited to 100 characters. `limit` is 1–25 and defaults to 10.
+
+The supported thresholds are `minProfit`, `minConfidence`, `minLimit`, `minBudgetedProfit`, `minSpike`; inclusive min/max pairs `Roi`, `Volume`, `Price`, and `Change` (for example, `minRoi=5&maxRoi=30`). `include` and `exclude` accept comma-separated unique positive item IDs, up to 200 IDs each; when both are supplied, `exclude` takes precedence. Profit and ROI can be negative; change is signed. Volume, confidence (0–100), limit, price, and spike are nonnegative. Price means item buy price (patient buy for flips and market signals, instant buy for alchemy). Budgeted profit means profit estimated across the affordable quantity; alchemy uses the shared rune-inclusive alchemy limit estimate. A bound on an unknown metric excludes that item. Bounds are finite, within JavaScript's safe-number magnitude, and min cannot exceed max. Duplicate, unknown, malformed, or invalid parameters return 400.
+
+The response envelope is `source`, `generatedAt` (ISO generation timestamp), `priceUpdatedAt` (ISO timestamp from the market snapshot), `total`, `count`, `limit`, `filters`, and `items`. `total` counts all matching alerts before applying `limit`. `filters` contains normalized values and defaults, including sorted `include` and `exclude` ID arrays.
+
+Each item includes `alertKey` (`type:id:roundedBuy:roundedSell`), `type`, `score`, `reason`, `id`, `name`, `slug`, full HTTPS `itemPath` on `gppilot.lovable.app`, `iconUrl`, `members`, `buyPrice`, `sellPrice`, `netProfit`, `roiPercent`, `buyLimit4h`, `affordableQuantity`, `budgetedProfit`, `volume24h`, `confidence`, `signal`, `priceChangePercent`, and `volumeSpike`. The key uses buy and sell prices rounded to the nearest GP, so it remains stable between observations with the same prices and changes when either rounded price changes. Missing metrics are `null`. Flip profit already includes GE tax. The deterministic score combines budgeted profit (30%), ROI (25%), observed volume (20%), and confidence (25%); dump/pump scores blend 90% of that score with 10% spike strength. Unknown budgeted profit contributes zero. Reasons state confidence and, for signals, observed price change and volume spike. Score is not a forecast or guarantee of fills, rebounds, or earnings.
+
 ## Professional controls
+
 1. Type: Flips / High Alch segmented selector.
 2. Category dropdown, using the values below. High Alch only supports All, High volume, High ROI, Quick scalps.
 3. Sort dropdown and ascending/descending selector.
 4. Cash stack, risk (Flips only), membership, profitable-only, search, refresh, and optional advanced numeric ranges.
-Reset category to `all` when changing type. Preserve cash and membership. Reset pagination when any filter changes. Switching category resets sort to its default; subsequent custom sorting overrides that default.
+   Reset category to `all` when changing type. Preserve cash and membership. Reset pagination when any filter changes. Switching category resets sort to its default; subsequent custom sorting overrides that default.
 
 ## Categories (server-owned rules)
-| Label | category value | Rule | Default sort |
-|---|---|---|---|
-| All | all | No extra restriction | flips: potential; alch: alchProfit |
-| High volume | high-volume | Daily volume >=25,000 | volume |
-| High ROI | high-roi | Selected type's ROI >=5% | flips: roi; alch: alchRoi |
-| Market dumps | dump | Existing 5m dump radar signal | volumeSpike |
-| Market pumps | pump | Existing 5m pump radar signal | momentum |
-| Safe & stable | safe-stable | Confidence >=80, volume >=1,000, absolute flip ROI <=10% | confidence |
-| Quick scalps | quick-scalps | Known 4h buy limit >=1,000 | flips: potential; alch: alchLimitProfit |
+
+| Label         | category value | Rule                                                     | Default sort                            |
+| ------------- | -------------- | -------------------------------------------------------- | --------------------------------------- |
+| All           | all            | No extra restriction                                     | flips: potential; alch: alchProfit      |
+| High volume   | high-volume    | Daily volume >=25,000                                    | volume                                  |
+| High ROI      | high-roi       | Selected type's ROI >=5%                                 | flips: roi; alch: alchRoi               |
+| Market dumps  | dump           | Existing 5m dump radar signal                            | volumeSpike                             |
+| Market pumps  | pump           | Existing 5m pump radar signal                            | momentum                                |
+| Safe & stable | safe-stable    | Confidence >=80, volume >=1,000, absolute flip ROI <=10% | confidence                              |
+| Quick scalps  | quick-scalps   | Known 4h buy limit >=1,000                               | flips: potential; alch: alchLimitProfit |
 
 Dumps/pumps use `/flips?category=dump` or `/flips?category=pump` within the Flips type. They remain subject to the chosen flip risk profile, budget and manual filters. Use `/flux?radar=dump|pump` only for a dedicated radar view; Flux response fields differ from Flips. Categories intersect with manual filters; do not implement independent category thresholds in Java.
 
 ## Examples
+
 - `/flips?category=high-volume&cash=5000000&risk=balanced&profitable=true`
 - `/flips?category=high-roi&cash=5000000&risk=aggressive&sort=roi&direction=desc`
 - `/flips?category=dump&cash=5000000&risk=aggressive`
@@ -37,12 +58,14 @@ Dumps/pumps use `/flips?category=dump` or `/flips?category=pump` within the Flip
 - `/alch?category=high-volume&cash=5000000&mode=instant&profitable=true&sort=alchHourly`
 
 ## Valid sort values
+
 - Flips: `name`, `potential`, `profit`, `roi`, `volume`, `low`, `limit`, `confidence`, `momentum`, `volumeSpike`, `fluxChange`.
 - High Alch: `name`, `buyPrice`, `highalch`, `alchCost`, `alchProfit`, `alchRoi`, `alchHourly`, `limit`, `alchLimitProfit`, `quantity`, `volume`, `lastTrade`.
 - Flux: `name`, `high`, `low`, `fluxChange`, `momentum`, `recentVolume`, `volumeSpike`, `volume`, `confidence`, `lastTrade`.
-Omit `sort` to use the category default. `direction=desc` is default; use `asc` for lowest first. Sort on the server before pagination, not only within downloaded results.
+  Omit `sort` to use the category default. `direction=desc` is default; use `asc` for lowest first. Sort on the server before pagination, not only within downloaded results.
 
 ## Filters and pagination
+
 All: `cash` (nonnegative integer GP), `membership=all|p2p|f2p`, `q` (max 100 chars), `minVolume`, `maxVolume`, `limit` (1–100, default 50), `offset` (0–1,000,000, default 0).
 Flips: `risk=conservative|balanced|aggressive` (default balanced), `profitable=true|false` (default false), min/max pairs `Price`, `Profit`, `Roi`, `Limit`, `Potential`, `Confidence`, `Momentum`.
 Alch: `mode=instant|patient`, `profitable=true|false`, min/max pairs `Price`, `Profit`, `Roi`, `Hourly`, `Limit`.
@@ -50,6 +73,7 @@ Flux: `radar=all|dump|pump`, min/max pairs `Change`, `Spike`, `RecentVolume`, `C
 Never send duplicate, unknown, NaN or infinite parameters. Numeric range bounds are inclusive. Encode queries using OkHttp HttpUrl.Builder.
 
 ## JSON and Java DTOs
+
 Response envelope: `source`, `priceUpdatedAt` (ISO timestamp), `total`, `count`, `offset`, `limit`, `filters`, `items`; Alch/Flux also have `assumptions`.
 Common item fields: `id`, `name`, `slug`, `itemPath`, `iconUrl`, `members`, `buyLimit4h`, `volume24h`, `volumePressure`, `confidence`, `momentumPercent`, `lastTrade` (Unix seconds).
 Flips additionally: `buyPrice` (patient buy), `sellPrice` (patient sell), `margin`, `geTax`, `netProfit`, `roiPercent`, `profitPerLimit`, `affordableQuantity`, `budgetedProfit`, `signal` (dump/pump/null), `priceChangePercent`, `volumeSpike`, `volume5m`.
@@ -58,5 +82,6 @@ Flux additionally: `instantBuyPrice`, `instantSellPrice`, `signal`, `priceChange
 Use nullable boxed Long/Double fields for metrics; never turn null into zero. Ignore unknown JSON fields for forward compatibility.
 
 ## Networking and safety
+
 Use async OkHttp requests, a 15-second timeout, cancellation/debouncing when filters change, and update Swing components on the EDT. Prevent old responses from replacing newer filter results. Refresh no more than once per minute; use priceUpdatedAt and show stale-data status. 400 means invalid query; 502 means price source unavailable. Preserve last successful results with a stale indicator on failure, not empty fake data.
 Tax is already included in netProfit (2%, capped at 5M per item); never subtract it twice. Alch has no GE sales tax. Volume is observed activity, not your queue position or a guaranteed fill time. Dumps are not guaranteed rebounds; pumps are not automatic buy recommendations. Safe & stable and Quick scalps are screening labels, not guarantees. Recommendations remain informational; never automate GE buying, selling or cancellation.

@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as RecipesRouteImport } from './routes/recipes'
 import { Route as ItemSlugRouteImport } from './routes/item.$slug'
 import { Route as ApiPublicAlchRouteImport } from './routes/api/public/alch'
+import { Route as ApiPublicAlertsRouteImport } from './routes/api/public/alerts'
 import { Route as ApiPublicFlipsRouteImport } from './routes/api/public/flips'
 import { Route as ApiPublicFluxRouteImport } from './routes/api/public/flux'
 
@@ -36,6 +37,11 @@ const ApiPublicAlchRoute = ApiPublicAlchRouteImport.update({
   path: '/api/public/alch',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicAlertsRoute = ApiPublicAlertsRouteImport.update({
+  id: '/api/public/alerts',
+  path: '/api/public/alerts',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicFlipsRoute = ApiPublicFlipsRouteImport.update({
   id: '/api/public/flips',
   path: '/api/public/flips',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
+  '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
+  '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
 }
@@ -69,6 +77,7 @@ export interface FileRoutesById {
   '/recipes': typeof RecipesRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
+  '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
 }
@@ -79,6 +88,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/item/$slug'
     | '/api/public/alch'
+    | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
   fileRoutesByTo: FileRoutesByTo
@@ -87,6 +97,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/item/$slug'
     | '/api/public/alch'
+    | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
   id:
@@ -95,6 +106,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/item/$slug'
     | '/api/public/alch'
+    | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
   fileRoutesById: FileRoutesById
@@ -104,6 +116,7 @@ export interface RootRouteChildren {
   RecipesRoute: typeof RecipesRoute
   ItemSlugRoute: typeof ItemSlugRoute
   ApiPublicAlchRoute: typeof ApiPublicAlchRoute
+  ApiPublicAlertsRoute: typeof ApiPublicAlertsRoute
   ApiPublicFlipsRoute: typeof ApiPublicFlipsRoute
   ApiPublicFluxRoute: typeof ApiPublicFluxRoute
 }
@@ -138,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicAlchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/alerts': {
+      id: '/api/public/alerts'
+      path: '/api/public/alerts'
+      fullPath: '/api/public/alerts'
+      preLoaderRoute: typeof ApiPublicAlertsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/flips': {
       id: '/api/public/flips'
       path: '/api/public/flips'
@@ -160,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   RecipesRoute: RecipesRoute,
   ItemSlugRoute: ItemSlugRoute,
   ApiPublicAlchRoute: ApiPublicAlchRoute,
+  ApiPublicAlertsRoute: ApiPublicAlertsRoute,
   ApiPublicFlipsRoute: ApiPublicFlipsRoute,
   ApiPublicFluxRoute: ApiPublicFluxRoute,
 }
