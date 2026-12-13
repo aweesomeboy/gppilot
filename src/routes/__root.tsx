@@ -114,6 +114,36 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
+  useEffect(() => {
+    const removeLovableWatermark = () => {
+      const roots: Array<Document | ShadowRoot> = [document];
+      document.querySelectorAll("*").forEach((element) => {
+        if (element.shadowRoot) roots.push(element.shadowRoot);
+      });
+
+      for (const root of roots) {
+        for (const element of root.querySelectorAll<HTMLElement>("*")) {
+          const text = element.textContent?.replace(/\s+/g, " ").trim() ?? "";
+          if (!text.includes("Edit with Lovable") || text.length > 100) continue;
+
+          let badge = element;
+          for (let level = 0; level < 4 && badge.parentElement; level++) {
+            const style = window.getComputedStyle(badge);
+            if (style.position === "fixed" || style.position === "absolute") break;
+            badge = badge.parentElement;
+          }
+          badge.style.setProperty("display", "none", "important");
+        }
+      }
+    };
+
+    removeLovableWatermark();
+    const observer = new MutationObserver(removeLovableWatermark);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
