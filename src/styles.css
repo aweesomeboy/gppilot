@@ -116,3 +116,13 @@
     color: var(--color-foreground);
   }
 }
+
+/* Lovable preview badge. Keep the deployed app free of editor branding. */
+#lovable-badge,
+[data-lovable-badge],
+.lovable-badge,
+.lovable-watermark {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
