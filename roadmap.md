@@ -1,4 +1,7 @@
 # Roadmap
+- [ ] Provide plugin icon/API caching instructions for Copilot
+- [ ] Improve phone tables, tabs, summary cards, search and chart controls
+- [ ] Widen main-page desktop container so all opportunity columns including Momentum are accessible
 - [x] Add matching website/API opportunity categories and sort controls; verify parity and provide plugin instructions
 - [x] Add public High Alch and Market Flux APIs sharing website filtering and calculations; test live JSON, validation, CORS, and site parity
 - [x] Add a public flip-suggestions API sharing the site’s filters and calculations; verify live JSON, validation, and cross-origin access

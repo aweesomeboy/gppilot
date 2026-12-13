@@ -85,3 +85,17 @@ Use nullable boxed Long/Double fields for metrics; never turn null into zero. Ig
 
 Use async OkHttp requests, a 15-second timeout, cancellation/debouncing when filters change, and update Swing components on the EDT. Prevent old responses from replacing newer filter results. Refresh no more than once per minute; use priceUpdatedAt and show stale-data status. 400 means invalid query; 502 means price source unavailable. Preserve last successful results with a stale indicator on failure, not empty fake data.
 Tax is already included in netProfit (2%, capped at 5M per item); never subtract it twice. Alch has no GE sales tax. Volume is observed activity, not your queue position or a guaranteed fill time. Dumps are not guaranteed rebounds; pumps are not automatic buy recommendations. Safe & stable and Quick scalps are screening labels, not guarantees. Recommendations remain informational; never automate GE buying, selling or cancellation.
+
+
+## Copy into Copilot: icon and API caching
+
+Implement plugin-side caching without duplicating server-owned filters or calculations.
+
+- Use RuneLite `ItemManager.getImage(itemId)` and reuse its cached images. If an external fallback is needed, download asynchronously and use a bounded cache keyed by item ID and icon URL; never fetch during painting or each price refresh.
+- Cache successful JSON for 60 seconds, keyed by complete endpoint and normalized query (including category, cash, risk, ranges, sort, direction and pagination). Limit the cache to 50 entries and deduplicate requests for the same key.
+- Render cached rows immediately; refresh expired entries in the background. Never show results belonging to a different query. Preserve the last successful response for that query on failure and mark its data stale using `priceUpdatedAt`.
+- Refresh the active query at most once per minute, debounce typing by 250ms, cancel obsolete calls and reject out-of-order replies with a request-generation check. Use asynchronous OkHttp and timeouts. Retry transient failures with capped exponential backoff, honor `Retry-After` on 429, and do not retry 400 automatically.
+- Keep icons and rows visible while numbers update; update Swing on the EDT without blocking the EDT or RuneLite client thread. Cancel calls and stop timers when the plugin shuts down.
+- Test query-key isolation, expiry, bounded eviction, request deduplication, stale fallback and out-of-order responses. Keep missing metrics nullable.
+
+Caching reduces network requests and flicker, but cannot guarantee uptime, immediate image availability, fill speed or Plugin Hub approval. This prompt changes the external plugin; there is no Java plugin source in this website repository.

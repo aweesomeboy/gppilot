@@ -117,6 +117,19 @@
   }
 }
 
+/* Opaque pinned labels keep horizontal table scrolling readable. */
+.pinned-cell {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+
+thead .pinned-cell {
+  z-index: 20;
+}
+
 /* Lovable preview badge. Keep the deployed app free of editor branding. */
 #lovable-badge,
 [data-lovable-badge],

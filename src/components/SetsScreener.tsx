@@ -70,14 +70,14 @@ export function SetsScreener({ items }: { items: MarketItem[] }) {
     <ListFilters value={filters} onChange={(next) => { setFilters(next); setPage(0); }} count={rows.length} fields={fields} showProfitable />
     <div className="mb-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground"><span>{rows.length} set opportunities · {opportunities.filter((r) => r.profit > 0).length} profitable before filters</span><span>{patientBuy ? 'Patient' : 'Instant'} buy → {patientSell ? 'Patient' : 'Instant'} sell</span></div>
     <div className="overflow-x-auto rounded-lg border border-border bg-card">
-      <table className="w-full text-sm"><caption className="sr-only">Making and breaking set opportunities</caption><thead className="border-b-2 border-gold/50 bg-muted/50 text-xs text-muted-foreground"><tr>
-        <th className="px-3 text-left"><Button variant="ghost" size="sm" onClick={() => sortBy('name')}>Set / exchange<ArrowUpDown /></Button></th>
+      <table className="w-full border-separate border-spacing-0 text-sm"><caption className="sr-only">Making and breaking set opportunities</caption><thead className="border-b-2 border-gold/50 bg-muted/50 text-xs text-muted-foreground"><tr>
+        <th className="pinned-cell px-3 text-left"><Button variant="ghost" size="sm" onClick={() => sortBy('name')}>Set / exchange<ArrowUpDown /></Button></th>
         {columns.map((col) => <th key={col.key} aria-sort={sort === col.key ? direction === -1 ? 'descending' : 'ascending' : 'none'} className="whitespace-nowrap px-2 text-right"><Button variant="ghost" size="sm" onClick={() => sortBy(col.key)} className={sort === col.key ? 'text-gold' : ''}>{col.label}{sort === col.key ? direction === -1 ? ' ↓' : ' ↑' : <ArrowUpDown />}</Button></th>)}
         <th className="px-3">Confidence</th><th className="whitespace-nowrap px-3">Oldest quote</th>
       </tr></thead><tbody>
         {rows.slice(currentPage * 25, (currentPage + 1) * 25).map((r) => <Fragment key={r.name}>
           <tr className="border-b border-border/60 odd:bg-muted/20 hover:bg-accent/50">
-            <td className="px-3 py-3"><Button variant="ghost" aria-label={`Details for ${r.name}`} aria-expanded={expanded === r.name} onClick={() => setExpanded(expanded === r.name ? null : r.name)} className="h-auto w-72 justify-start whitespace-normal px-0 text-left">
+            <td className="pinned-cell px-3 py-3"><Button variant="ghost" aria-label={`Details for ${r.name}`} aria-expanded={expanded === r.name} onClick={() => setExpanded(expanded === r.name ? null : r.name)} className="h-auto w-40 sm:w-64 justify-start whitespace-normal px-0 text-left">
               <img src={iconUrl((r.action === 'make' ? r.outputs : r.inputs)[0]?.item.icon ?? '')} alt="" loading="lazy" className="h-8 w-8 shrink-0 object-contain" /><span className="min-w-0 flex-1"><span className="block break-words text-gold">{r.name}</span><span className="block text-[10px] text-muted-foreground">{r.members ? 'Members' : 'F2P'} · {r.action === 'make' ? `${r.inputs.length} pieces → 1 set` : `1 set → ${r.outputs.length} pieces`}</span></span>{expanded === r.name ? <ChevronUp /> : <ChevronDown />}</Button></td>
             {columns.map((col) => <td key={col.key} className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums"><SetValue recipe={r} column={col} /></td>)}
             <td className="px-3"><Confidence v={r.confidence} /></td><td className="whitespace-nowrap px-3 text-xs text-muted-foreground"><TimeAgo t={r.lastTrade} /></td>

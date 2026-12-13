@@ -134,8 +134,8 @@ function Recipes() {
         <h1 className="flex items-center justify-center gap-3 font-display text-3xl font-bold"><span className="rounded-md bg-gold/15 p-1.5 text-gold"><BookOpen /></span>Recipe Profit Calculator</h1>
         <p className="mt-2 text-sm text-muted-foreground">Discover profitable recipes, from skilling to set making, with live GE prices.</p>
       </div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1">
+      <div className="mb-3 grid min-w-0 gap-3 sm:flex sm:items-center">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search recipes..." className="w-full rounded-lg border border-input bg-card py-2 pl-10 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring" />
         </div>
@@ -145,9 +145,9 @@ function Recipes() {
           ))}
         </div>
       </div>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="mb-3 flex gap-2 overflow-x-auto pb-2">
         {cats.map((c) => (
-          <Button variant="ghost" key={c} onClick={() => setCat(c)} className={`rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
+          <Button variant="ghost" key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full border px-3 py-1 text-xs ${cat === c ? "border-gold bg-gold/15 text-gold" : "border-border text-muted-foreground hover:text-foreground"}`}>{c}</Button>
         ))}
       </div>
       <ListFilters value={filters} onChange={setFilters} count={rows.length} skills={skillOptions} fields={[
@@ -160,9 +160,9 @@ function Recipes() {
         {top.length > 0 && <div className="rounded-lg border border-gold/30 bg-gold/5 px-3 py-2 text-xs"><span className="font-semibold text-foreground">Why these rank first</span><p className="mt-0.5 text-muted-foreground">Ranked by {rankNote}.{topLoses ? " No decant is profitable at current prices, so this list is ordered by the smallest loss." : ""}</p><ol className="mt-1.5 flex flex-wrap gap-x-6 gap-y-1.5">{top.map((r, i) => <li key={r.name} className="min-w-0"><span className="text-gold">{i + 1}.</span> <b className="text-foreground">{r.name}</b> <span className="text-muted-foreground">profit</span> <b className="font-mono text-foreground">{signed(r.profit)} gp</b> <span className="text-muted-foreground">·</span> <b className="font-mono text-foreground">{fmt(r.volume.batches)}</b> <span className="text-muted-foreground">batches/24h</span> <span className="text-muted-foreground">·</span> <b className="font-mono text-gold">{fmt(r.volume.potential)} gp</b> <span className="text-muted-foreground">adjusted</span></li>)}</ol></div>}
       </div>}
       <div className="[container-type:inline-size] overflow-x-auto rounded-lg border border-border bg-card">
-        <table className="w-full min-w-[820px] text-sm">
+        <table className="w-full min-w-[820px] border-separate border-spacing-0 text-sm">
           <thead className="sticky top-0 z-10 bg-card whitespace-nowrap border-b-2 border-gold/60 text-xs text-muted-foreground">
-            <tr><th className="w-8" /><th className="w-8" /><th className="px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th>{decanting && <><th className="px-2 text-right font-medium">Input vol / 24h</th><th className="px-2 text-right font-medium">Output vol / 24h</th><th className="px-2 text-right font-medium" title="Positive net profit per batch × observed daily batch volume, limited by the quieter side. Not guaranteed earnings.">Volume-adjusted profit*</th></>}<th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
+            <tr><th className="w-8" /><th className="w-8" /><th className="pinned-cell px-2 py-3 text-left font-medium">Recipe</th><th className="px-2 text-left font-medium">Inputs → Outputs</th><th className="px-2 text-right font-medium">Input Cost</th><th className="px-2 text-right font-medium">Profit</th><th className="px-2 text-right font-medium">ROI</th>{decanting && <><th className="px-2 text-right font-medium">Input vol / 24h</th><th className="px-2 text-right font-medium">Output vol / 24h</th><th className="px-2 text-right font-medium" title="Positive net profit per batch × observed daily batch volume, limited by the quieter side. Not guaranteed earnings.">Volume-adjusted profit*</th></>}<th className="px-2 text-left font-medium">Skill</th><th className="px-3 text-left font-medium">Type</th></tr>
           </thead>
           <tbody>
             {!rows.length && <tr><td colSpan={decanting ? 12 : 9} className="px-4 py-8 text-left text-muted-foreground">{decanting && decantFiltersOn ? <>No decanting opportunity matches these filters. <Button variant="ghost" onClick={clearDecantFilters} className="text-gold underline">Clear filters</Button></> : "No recipes found."}</td></tr>}
@@ -175,7 +175,7 @@ function Recipes() {
                   <tr onClick={() => setOpen(isOpen ? null : r.name)} className={`cursor-pointer border-b border-border/60 hover:bg-accent/60 ${r.hit ? "bg-gold/10" : ""}`}>
                     <td className="pl-3 text-muted-foreground">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</td>
                     <td className="px-1" onClick={(e) => { e.stopPropagation(); prefs.toggleFav(r.name); }}><Button variant="ghost" aria-label={prefs.favs.includes(r.name) ? "Remove favorite" : "Add favorite"} className="p-1"><Star className={`h-4 w-4 ${prefs.favs.includes(r.name) ? "fill-gold text-gold" : "text-muted-foreground hover:text-gold"}`} /></Button></td>
-                    <td className="px-2 py-2 font-medium"><span className="inline-flex items-center gap-1.5"><img src={iconUrl(r.outputs[0]?.item.icon ?? "")} alt="" className="h-7 w-7 shrink-0 object-contain" />{r.name}{prefs.alerts[r.name] && (r.hit ? <BellRing className="h-3.5 w-3.5 text-gold" /> : <Bell className="h-3.5 w-3.5 text-muted-foreground" />)}</span>{r.method && <div className="pl-8 text-xs text-gold/80">{r.method}</div>}</td>
+                    <td className="pinned-cell w-44 px-2 py-2 font-medium"><span className="inline-flex w-40 items-center gap-1.5 sm:w-52"><img src={iconUrl(r.outputs[0]?.item.icon ?? "")} alt="" className="h-7 w-7 shrink-0 object-contain" />{r.name}{prefs.alerts[r.name] && (r.hit ? <BellRing className="h-3.5 w-3.5 text-gold" /> : <Bell className="h-3.5 w-3.5 text-muted-foreground" />)}</span>{r.method && <div className="pl-8 text-xs text-gold/80">{r.method}</div>}</td>
                     <td className="px-2"><div className="flex items-center gap-1">{r.inputs.map((l) => <span key={l.item.id} title={`${l.qty} × ${l.item.name}`} className="relative mr-1 inline-flex shrink-0"><img src={iconUrl(l.item.icon)} className="h-7 w-7 object-contain" alt="" />{l.qty > 1 && <span className="absolute -bottom-1 -right-1 rounded bg-muted px-1 font-mono text-[10px]">{l.qty}</span>}</span>)}<ArrowRight className="mx-1 h-3 w-3 text-muted-foreground" />{r.outputs.map((l) => <span key={l.item.id} title={`${l.qty} × ${l.item.name}`} className="relative mr-1 inline-flex shrink-0"><img src={iconUrl(l.item.icon)} className="h-7 w-7 object-contain" alt="" />{l.qty > 1 && <span className="absolute -bottom-1 -right-1 rounded bg-muted px-1 font-mono text-[10px]">{l.qty}</span>}</span>)}</div></td>
                     <td className="px-2 text-right font-mono">{fmt(r.cost + r.extraGp)}</td>
                     <td className={`px-2 text-right font-mono ${pos ? "text-up" : "text-down"}`}>{signed(r.profit)}</td>

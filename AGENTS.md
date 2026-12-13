@@ -26,3 +26,5 @@
 
 - Keep strategy category thresholds and default sorting in browser-safe market-categories, applied by shared screeners and public APIs, so plugin presets cannot drift from the website.
 - Dehydrate and hydrate the per-request QueryClient through the router so live market observations stay identical during initial server/client rendering.
+
+- Keep horizontally scrollable data tables within their page width and use opaque sticky label cells; the market hub uses the available desktop width so wide opportunity columns remain accessible without changing calculations.

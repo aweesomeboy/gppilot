@@ -74,11 +74,11 @@ function ItemPage() {
     <main className="mx-auto max-w-6xl px-4 py-8">
       <Link to="/" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Back to tracker</Link>
 
-      <section className="flex flex-wrap items-center gap-5 rounded-xl border border-border bg-card p-6">
+      <section className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border border-border bg-card p-4 sm:flex sm:gap-5 sm:p-6">
         <Icon icon={m.icon} name={m.name} size="h-16 w-16" />
-        <div className="flex-1">
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-display text-3xl font-bold">{m.name}</h1>
+        <div className="min-w-0 flex-1">
+          <div className="grid min-w-0 gap-1 sm:flex sm:items-baseline sm:gap-3">
+            <h1 className="break-words font-display text-2xl font-bold sm:text-3xl">{m.name}</h1>
             <span className="font-mono text-xs text-muted-foreground">· id {m.id}</span>
           </div>
           <div className="mt-1 text-lg text-muted-foreground">Buy <span className="text-foreground">{fmt(m.low)}</span> · Sell <span className="text-foreground">{fmt(m.high)}</span></div>
@@ -89,11 +89,11 @@ function ItemPage() {
           </div>
           <p className="mt-2 text-sm italic text-muted-foreground">"{m.examine}"</p>
         </div>
-        <div className="text-right">
+        <div className="col-span-2 min-w-0 border-t border-border pt-3 text-left sm:border-0 sm:pt-0 sm:text-right">
           <div className="text-xs text-muted-foreground">Profit / flip</div>
           <div className={`font-mono text-3xl font-bold ${(m.profit ?? 0) >= 0 ? "text-up" : "text-down"}`}>{signed(m.profit, false)}</div>
           <div className="text-sm text-muted-foreground">Max/4h {signed(m.potential)} · Last trade <TimeAgo t={m.lastTrade} /></div>
-          <div className="mt-2 flex justify-end gap-3 text-xs"><Confidence v={m.confidence} /><Momentum v={m.momentum} /></div>
+          <div className="mt-2 flex gap-3 text-xs sm:justify-end"><Confidence v={m.confidence} /><Momentum v={m.momentum} /></div>
         </div>
       </section>
 
@@ -190,13 +190,13 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
         <Icon icon={icon} name={name} />
         <span className="font-display text-lg font-bold">{name}</span>
       </div>
-      <div className="mb-3 flex flex-wrap items-center justify-center gap-3">
-        <div className="flex flex-wrap rounded-lg border border-input p-0.5 text-xs">
+      <div className="mb-3 grid min-w-0 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-center">
+        <div className="flex min-w-0 gap-1 overflow-x-auto rounded-lg border border-input p-0.5 text-xs">
           {(Object.keys(RANGES) as Range[]).map((r) => (
-            <Button variant="ghost" size="sm" key={r} onClick={() => { setRange(r); setSelectedTime(null); setPinned(false); if (range === r) zoom.reset(); }} aria-pressed={range === r} className={range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground"}>{r === "Live" ? "• Live · 24h" : r}</Button>
+            <Button variant="ghost" size="sm" key={r} onClick={() => { setRange(r); setSelectedTime(null); setPinned(false); if (range === r) zoom.reset(); }} aria-pressed={range === r} className={`h-11 shrink-0 ${range === r ? "border border-gold/50 bg-gold/15 text-gold" : "text-muted-foreground"}`}>{r === "Live" ? "• Live · 24h" : r}</Button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center justify-center gap-1">
         <span className="mr-2 font-mono text-xs text-muted-foreground" aria-live="polite">{zoom.scale.toFixed(1)}×</span>
         <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in" disabled={ts.isLoading || zoom.scale >= 48} onClick={() => zoom.changeZoom(1.5)}><ZoomIn /></Button>
         <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out" disabled={zoom.scale <= 1} onClick={() => zoom.changeZoom(1 / 1.5)}><ZoomOut /></Button>
@@ -220,7 +220,7 @@ function PriceChart({ id, name, icon, high, low, momentum }: { id: number; name:
       {(range === "5Y" || range === "All") && <p className="mb-2 text-xs text-muted-foreground">The price source provides up to 365 daily points, so this shows the last year.</p>}
       {ts.isLoading ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Loading chart…</div> : ts.isError ? <div className="grid h-96 place-items-center text-sm text-muted-foreground">Prices unavailable. <Button variant="outline" onClick={() => ts.refetch()}>Retry graph</Button></div> : (
         <>
-          <div className="mb-2 grid min-h-20 grid-cols-2 gap-x-4 gap-y-1 border-y border-border py-2 font-mono text-xs sm:min-h-12 sm:grid-cols-5" aria-label="Selected observation" aria-live="polite">
+          <div className="mb-2 grid min-h-24 grid-cols-2 gap-x-3 gap-y-2 [&>span]:min-w-0 [&>span]:break-words border-y border-border py-2 font-mono text-xs sm:min-h-12 sm:grid-cols-5" aria-label="Selected observation" aria-live="polite">
             <span className="col-span-2 text-muted-foreground sm:col-span-1">{selected ? new Date(selected.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</span>
             <span className="text-up">Buy {fmt(selected?.high ?? null)}</span>
             <span className="text-down">Sell {fmt(selected?.low ?? null)}</span>
@@ -335,11 +335,11 @@ function RecipesUsing({ name }: { name: string }) {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-xl font-bold">Recipes Using {name}</h2><a href={`https://oldschool.runescape.wiki/w/${encodeURIComponent(name.replaceAll(" ", "_"))}#Creation`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-gold">OSRS Wiki <ExternalLink className="h-3 w-3" /></a></div>
       {!related.length && <p className="text-sm text-muted-foreground">No crafting recipe recorded in the current catalogue.</p>}
       {rows.length > 0 && <div className="[container-type:inline-size] overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[900px] text-sm">
+        <table className="w-full min-w-[900px] border-separate border-spacing-0 text-sm">
           <thead className="border-b-2 border-gold/70 bg-muted/40 text-left">
             <tr>
               <th className="w-8" /><th className="w-8 py-3"><Star className="mx-auto h-4 w-4 text-muted-foreground" /></th><th className="w-10" />
-              <th className="py-3">Recipe</th><th className="text-right">Inputs</th><th className="w-8" /><th>Outputs</th>
+              <th className="pinned-cell py-3">Recipe</th><th className="text-right">Inputs</th><th className="w-8" /><th>Outputs</th>
               <th className="text-right">Input Cost</th>
               <th className="cursor-pointer text-right text-gold" onClick={() => setAsc((a) => !a)}><span className="inline-flex items-center gap-1">Profit <ArrowDownWideNarrow className={`h-4 w-4 ${asc ? "rotate-180" : ""}`} /></span></th>
               <th className="text-center">ROI</th><th>Skills</th><th className="pr-4">Members</th>
@@ -357,7 +357,7 @@ function RecipesUsing({ name }: { name: string }) {
                       <Star className={`mx-auto h-4 w-4 ${fav.has(r.name) ? "fill-gold text-gold" : "text-muted-foreground"}`} />
                     </td>
                     <td><Icon icon={main.icon} name={main.name} /></td>
-                    <td className="py-2"><div>{r.name}</div>{r.method && <div className="text-xs text-gold/80">{r.method}</div>}</td>
+                    <td className="pinned-cell px-2 py-2"><div className="w-40 break-words sm:w-52">{r.name}</div>{r.method && <div className="text-xs text-gold/80">{r.method}</div>}</td>
                     <td><Lines list={r.inputs} /></td>
                     <td className="text-center text-muted-foreground"><ArrowRight className="mx-auto h-4 w-4" /></td>
                     <td><div className="flex [&>div]:justify-start"><Lines list={r.outputs} /></div></td>

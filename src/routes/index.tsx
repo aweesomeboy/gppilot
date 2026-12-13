@@ -123,19 +123,19 @@ function MarketHub() {
   };
   const sortBy = (key: keyof ScreenerItem) => { setSort(key); setDirection(sort === key && direction === -1 ? 1 : -1); setPage(0); };
   const isArbitrage = tab === "alch" || tab === "coffer";
-  return <main className="mx-auto max-w-7xl px-4 py-8">
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold"><Activity className="h-4 w-4" />Live Grand Exchange</div><h1 className="font-display text-3xl font-bold">Market Screener & Arbitrage Hub</h1></div>
+  return <main className="mx-auto w-full min-w-0 px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mb-6 grid min-w-0 gap-3 sm:flex sm:items-end sm:justify-between sm:gap-4">
+      <div className="min-w-0"><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold"><Activity className="h-4 w-4" />Live Grand Exchange</div><h1 className="break-words font-display text-2xl font-bold sm:text-3xl">Market Screener & Arbitrage Hub</h1></div>
       <div className="text-xs text-muted-foreground">RuneScape Wiki prices · updated <TimeAgo t={Math.floor(data.at / 1000)} /></div>
     </div>
-    <div className="mb-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div aria-label="Market summary" className="mb-5 flex gap-3 overflow-x-auto snap-x snap-mandatory pb-2 sm:mb-7 sm:grid sm:grid-cols-2 sm:overflow-visible sm:pb-0 lg:grid-cols-4">
       {[{ label: "Trades / 24h", value: fmt(summary.volume, true), icon: Activity, cls: "text-foreground", sub: `${data.items.length.toLocaleString()} tracked items` },
         { label: "Positive-margin flips", value: fmt(summary.flips), icon: TrendingUp, cls: "text-up", sub: "After 2% GE tax" },
         { label: "Profitable alchs", value: fmt(summary.alchs), icon: Flame, cls: "text-gold", sub: `Nature rune ${fmt(nature)} gp · ${mode} buy` },
-        { label: "Flux signals", value: fmt(summary.signals), icon: Activity, cls: "text-down", sub: "≥5% move · ≥2× volume" }].map(({ label, value, icon: Icon, cls, sub }) => <div key={label} className="min-w-0 rounded-lg border border-border bg-card p-4"><div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span>{label}</span><Icon className={`h-4 w-4 shrink-0 ${cls}`} /></div><div className={`mt-2 font-mono text-2xl font-semibold ${cls}`}>{value}</div><div className="mt-1 text-xs text-muted-foreground">{sub}</div></div>)}
+        { label: "Flux signals", value: fmt(summary.signals), icon: Activity, cls: "text-down", sub: "≥5% move · ≥2× volume" }].map(({ label, value, icon: Icon, cls, sub }) => <div key={label} className="min-w-0 w-56 shrink-0 snap-start rounded-lg border border-border bg-card p-3 sm:w-auto sm:p-4"><div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-xs text-muted-foreground"><span className="min-w-0">{label}</span><Icon className={`h-4 w-4 shrink-0 ${cls}`} /></div><div className={`mt-2 font-mono text-2xl font-semibold ${cls}`}>{value}</div><div className="mt-1 text-xs text-muted-foreground">{sub}</div></div>)}
     </div>
-    <div role="tablist" aria-label="Market screeners" className="mb-5 grid grid-cols-2 gap-1 border-b border-border pb-2 sm:flex">
-      {TABS.map(({ key, label, icon: Icon }, index) => <Button key={key} id={`tab-${key}`} role="tab" aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} variant="ghost" onKeyDown={(event) => tabKey(event, index)} onClick={() => chooseTab(key)} className={`h-11 justify-start px-4 sm:justify-center ${tab === key ? "bg-gold/10 text-gold" : "text-muted-foreground"}`}><Icon />{label}{key !== "sets" && <span className="hidden font-mono text-xs sm:inline">{key === "flips" ? summary.flips : key === "alch" ? summary.alchs : key === "flux" ? summary.signals : metrics.filter((m) => (m.cofferSaving ?? 0) > 0).length}</span>}</Button>)}
+    <div role="tablist" aria-label="Market screeners" className="mb-5 flex gap-1 overflow-x-auto border-b border-border pb-2">
+      {TABS.map(({ key, label, icon: Icon }, index) => <Button key={key} id={`tab-${key}`} role="tab" aria-selected={tab === key} aria-controls={`panel-${key}`} tabIndex={tab === key ? 0 : -1} variant="ghost" onKeyDown={(event) => tabKey(event, index)} onClick={() => chooseTab(key)} className={`h-11 shrink-0 justify-center px-4 ${tab === key ? "bg-gold/10 text-gold" : "text-muted-foreground"}`}><Icon />{label}{key !== "sets" && <span className="hidden font-mono text-xs sm:inline">{key === "flips" ? summary.flips : key === "alch" ? summary.alchs : key === "flux" ? summary.signals : metrics.filter((m) => (m.cofferSaving ?? 0) > 0).length}</span>}</Button>)}
     </div>
     <section role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
       {tab === "sets" ? <SetsScreener items={data.items} /> : <>
@@ -176,16 +176,16 @@ function MarketHub() {
       <ListFilters value={filters} onChange={(next) => { setFilters(next); setPage(0); }} count={rows.length} fields={FIELDS[tab]} showProfitable={tab !== "flux"} />
       <MarketAiSummary rows={rows} tab={tab} at={data.at} cash={cash} mode={mode} />
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span>{rows.length.toLocaleString()} results · {cash == null ? "No budget cap" : `${fmt(cash)} gp budget`}</span><span>{tab === "coffer" ? "Savings are fee credit, not sale profit" : tab === "flux" ? "Signals from observed trades" : "Estimates from latest quotes"}</span></div>
-      <div className="overflow-x-auto rounded-lg border border-border bg-card">
-        <table className="w-full text-sm"><caption className="sr-only">{TABS.find((item) => item.key === tab)?.label} opportunities</caption>
+      <div role="region" aria-label="Market opportunities table" tabIndex={0} className="overflow-x-auto rounded-lg border border-border bg-card">
+        <table className="w-full border-separate border-spacing-0 text-sm xl:text-xs"><caption className="sr-only">{TABS.find((item) => item.key === tab)?.label} opportunities</caption>
           <thead className="border-b-2 border-gold/50 bg-muted/50 text-xs text-muted-foreground"><tr>
-            <th scope="col" aria-sort={sort === "name" ? direction === 1 ? "ascending" : "descending" : "none"} className="px-3 py-2 text-left"><Button variant="ghost" size="sm" onClick={() => sortBy("name")} className="px-0">Item<ArrowUpDown className="h-3 w-3" /></Button></th>
+            <th scope="col" aria-sort={sort === "name" ? direction === 1 ? "ascending" : "descending" : "none"} className="pinned-cell px-3 py-2 text-left"><Button variant="ghost" size="sm" onClick={() => sortBy("name")} className="px-0">Item<ArrowUpDown className="h-3 w-3" /></Button></th>
             {tab === "flux" && <th scope="col" className="px-3 text-left">Signal</th>}
-            {columns.map((column) => <th key={column.key} scope="col" aria-sort={sort === column.key ? direction === 1 ? "ascending" : "descending" : "none"} className="whitespace-nowrap px-2 py-2 text-right"><Button variant="ghost" size="sm" title={column.hint} onClick={() => sortBy(column.key)} className={`px-0 ${sort === column.key ? "text-gold" : ""}`}>{column.label}{sort === column.key ? direction === -1 ? " ↓" : " ↑" : <ArrowUpDown className="h-3 w-3" />}</Button></th>)}
+            {columns.map((column) => <th key={column.key} scope="col" aria-sort={sort === column.key ? direction === 1 ? "ascending" : "descending" : "none"} className="px-2 py-2 text-right"><Button variant="ghost" size="sm" title={column.hint} onClick={() => sortBy(column.key)} className={`h-auto min-h-9 w-full justify-end gap-1 whitespace-normal px-0 text-right text-xs leading-tight ${sort === column.key ? "text-gold" : ""}`}><span>{column.label}</span>{sort === column.key ? direction === -1 ? " ↓" : " ↑" : <ArrowUpDown className="h-3 w-3 shrink-0" />}</Button></th>)}
             <th scope="col" className="whitespace-nowrap px-3 text-right">Last trade</th>
           </tr></thead>
           <tbody>{rows.slice(currentPage * PER_PAGE, (currentPage + 1) * PER_PAGE).map((m) => <tr key={m.id} className="border-b border-border/60 odd:bg-muted/20 hover:bg-accent/50">
-            <td className="px-3 py-2"><Link to="/item/$slug" params={{ slug: m.slug }} className="flex min-w-52 items-center gap-2 text-gold hover:underline"><img src={iconUrl(m.icon)} alt="" loading="lazy" className="h-7 w-7 shrink-0 object-contain [image-rendering:pixelated]" /><div><span>{m.name}</span><span className="block text-[10px] text-muted-foreground">{m.members ? "Members" : "F2P"}</span></div></Link></td>
+            <td className="pinned-cell px-3 py-2"><Link to="/item/$slug" params={{ slug: m.slug }} className="flex w-40 items-center gap-2 text-gold hover:underline sm:w-48"><img src={iconUrl(m.icon)} alt="" loading="lazy" className="h-7 w-7 shrink-0 object-contain [image-rendering:pixelated]" /><div className="min-w-0 break-words"><span>{m.name}</span><span className="block text-[10px] text-muted-foreground">{m.members ? "Members" : "F2P"}</span></div></Link></td>
             {tab === "flux" && <td className="px-3"><span className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${m.signal === "dump" ? "bg-down/15 text-down" : "bg-up/15 text-up"}`}>{m.signal === "dump" ? "↓ Dump" : "↑ Pump"}</span></td>}
             {columns.map((column) => <td key={column.key} className="whitespace-nowrap px-2 py-2 text-right font-mono tabular-nums"><MarketValue item={m} column={column} tab={tab} cash={cash} /></td>)}
             <td className="whitespace-nowrap px-3 text-right text-xs text-muted-foreground"><TimeAgo t={m.lastTrade} /></td>
