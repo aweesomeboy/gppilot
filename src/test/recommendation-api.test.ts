@@ -5,6 +5,7 @@ import {
   parseRecommendationOutput,
   parseRecommendationRequest,
   recommendationInstructions,
+  recommendationResponseFormat,
   type RecommendationEvidence,
 } from "@/lib/recommendation-api";
 import type { MarketItem } from "@/lib/osrs.functions";
@@ -193,6 +194,24 @@ describe("Public item recommendation API", () => {
     expect(recommendationInstructions).toContain("null means unknown");
     expect(recommendationInstructions).toContain("Describe volume only as observed activity");
     expect(recommendationInstructions).toContain("Never promise profits");
+  });
+
+  it("requests strict JSON-schema output matching the plugin contract", () => {
+    expect(recommendationResponseFormat).toMatchObject({
+      type: "json_schema",
+      name: "item_recommendation",
+      strict: true,
+      schema: {
+        type: "object",
+        required: ["action", "signal", "recommendation"],
+        additionalProperties: false,
+        properties: {
+          action: { type: "string", enum: ["buy", "sell"] },
+          signal: { type: "string", enum: ["favorable", "caution", "avoid", "hold"] },
+          recommendation: { type: "string", maxLength: 234 },
+        },
+      },
+    });
   });
 
   it("handles OPTIONS, malformed bodies, unknown items, and provider failures without caching errors", async () => {

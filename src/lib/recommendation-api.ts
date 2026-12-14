@@ -11,6 +11,21 @@ const MAX_CACHE_ENTRIES = 64;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_INFERENCES_PER_CLIENT = 6;
 const MAX_RATE_LIMIT_CLIENTS = 256;
+export const recommendationResponseFormat = {
+  type: "json_schema",
+  name: "item_recommendation",
+  strict: true,
+  schema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["buy", "sell"] },
+      signal: { type: "string", enum: ["favorable", "caution", "avoid", "hold"] },
+      recommendation: { type: "string", maxLength: MAX_RECOMMENDATION_LENGTH - "Sell: ".length },
+    },
+    required: ["action", "signal", "recommendation"],
+    additionalProperties: false,
+  },
+} as const;
 
 const requestSchema = z
   .object({
@@ -255,7 +270,7 @@ async function generateFromAiGateway(evidence: RecommendationEvidence): Promise<
     {
       model: "openai/gpt-5-mini",
       reasoning: { effort: "low" },
-      text: { verbosity: "low" },
+      text: { verbosity: "low", format: recommendationResponseFormat },
       instructions: recommendationInstructions,
       input: JSON.stringify(evidence),
     },
