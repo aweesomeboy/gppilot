@@ -22,4 +22,12 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).toBe("/api/public/prices");
   });
+
+  it("matches the public recommendation API route", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const matches = router.matchRoutes("/api/public/recommendation");
+
+    expect(matches.at(-1)?.routeId).toBe("/api/public/recommendation");
+  });
 });

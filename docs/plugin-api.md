@@ -25,6 +25,30 @@ The response envelope is `source`, `generatedAt` (ISO generation timestamp), `pr
 
 Each item includes `alertKey` (`type:id:roundedBuy:roundedSell`), `type`, `score`, `reason`, `id`, `name`, `slug`, full HTTPS `itemPath` on `gppilot.lovable.app`, `iconUrl`, `members`, `buyPrice`, `sellPrice`, `netProfit`, `roiPercent`, `buyLimit4h`, `affordableQuantity`, `budgetedProfit`, `volume24h`, `confidence`, `signal`, `priceChangePercent`, and `volumeSpike`. The key uses buy and sell prices rounded to the nearest GP, so it remains stable between observations with the same prices and changes when either rounded price changes. Missing metrics are `null`. Flip profit already includes GE tax. The deterministic score combines budgeted profit (30%), ROI (25%), observed volume (20%), and confidence (25%); dump/pump scores blend 90% of that score with 10% spike strength. Unknown budgeted profit contributes zero. Reasons state confidence and, for signals, observed price change and volume spike. Score is not a forecast or guarantee of fills, rebounds, or earnings.
 
+## AI item recommendation
+
+`POST /recommendation` returns one concise, informational recommendation for buying or selling an item. It requires no API key or login; the server uses AI Gateway and derives every market observation from its current RuneScape Wiki price snapshot and the website's shared screener calculations. The body accepts exactly the following fields:
+
+```json
+{ "itemId": 2, "action": "buy" }
+```
+
+`itemId` must be a positive safe integer, and `action` must be `buy` or `sell`. Client-supplied prices, prompts, market observations, and account data are rejected. A successful response has this shape:
+
+```json
+{
+  "itemId": 2,
+  "action": "buy",
+  "priceUpdatedAt": "2026-12-14T19:00:00.000Z",
+  "signal": "caution",
+  "recommendation": "Buy: Recent activity is limited, so consider waiting for clearer price evidence."
+}
+```
+
+`signal` is specific to the requested action: `favorable`, `caution`, `avoid`, or `hold`. Unknown source observations remain `null`; observed volume is historical activity and never promises fills, liquidity, or earnings. The recommendation is plain text, non-empty, and at most 240 characters. The complete JSON response is capped at 4 KiB; the plugin client uses a 12-second request timeout. Responses are `no-store` and support CORS `OPTIONS`/`POST`. Invalid bodies return 400, unknown item IDs 404, and market/provider failures 502.
+
+To limit inference costs, successful results are memoized per worker for up to 60 seconds, keyed by snapshot, item, and action, with a 64-entry bound; failed inferences are not cached. Cache misses are additionally limited to six AI calls per minute per `CF-Connecting-IP` on each worker, returning 429 with `Retry-After` when exceeded. The address is used only as an in-memory throttle key and is not sent to AI. When the header is absent, requests share one per-worker bucket. Both controls are best-effort and isolate-local, not global: traffic distributed across worker instances is not aggregated, and a deployment that does not strip spoofed client headers cannot rely on that header for identity. Global abuse controls require hosting-level infrastructure that is not configured by this endpoint.
+
 ## Professional controls
 
 1. Type: Flips / High Alch segmented selector.
