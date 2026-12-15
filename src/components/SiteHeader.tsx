@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { BookOpen, Search, TrendingUp, X } from "lucide-react";
+import { BookOpen, Clock3, Search, TrendingUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { iconUrl, marketQuery, slugify } from "@/lib/osrs";
 
@@ -55,6 +55,13 @@ export function SiteHeader() {
         </Link>
         <Link to="/recipes" className={tab} activeProps={{ className: "bg-gold/15 !text-gold" }}>
           <BookOpen className="h-4 w-4" /> Recipe Profit
+        </Link>
+        <Link
+          to="/time-arbitrage"
+          className={tab}
+          activeProps={{ className: "bg-gold/15 !text-gold" }}
+        >
+          <Clock3 className="h-4 w-4" /> Time Arbitrage
         </Link>
       </nav>
     </header>
