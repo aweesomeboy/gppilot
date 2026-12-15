@@ -23,6 +23,7 @@ export type MarketItem = {
   avgLow: number | null;
   highVol: number;
   lowVol: number;
+  dailyVolumeKnown?: boolean;
   guidePrice?: number | null;
   recentHigh?: number | null;
   recentLow?: number | null;
@@ -31,7 +32,18 @@ export type MarketItem = {
 
 type Cache = { at: number; items: MarketItem[] };
 let cache: Cache | null = null;
-let mappingCache: any[] | null = null;
+type WikiMappingItem = {
+  id: number;
+  name: string;
+  examine?: string | null;
+  members?: boolean | null;
+  icon?: string | null;
+  limit?: number | null;
+  value?: number | null;
+  lowalch?: number | null;
+  highalch?: number | null;
+};
+let mappingCache: WikiMappingItem[] | null = null;
 let guideCache: { at: number; prices: Record<string, { price?: number }> } | null = null;
 
 async function getGuidePrices() {
@@ -61,15 +73,18 @@ async function getJson(path: string) {
 
 export const getMarket = createServerFn({ method: "GET" }).handler(async () => {
   if (cache && Date.now() - cache.at < 60_000) return cache;
+  const mappingQuery: Promise<WikiMappingItem[]> = mappingCache
+    ? Promise.resolve(mappingCache)
+    : getJson("/mapping");
   const [mapping, latest, day, recent, guides] = await Promise.all([
-    mappingCache ? Promise.resolve(mappingCache) : getJson("/mapping"),
+    mappingQuery,
     getJson("/latest"),
     getJson("/24h"),
     getJson("/5m").catch(() => null),
     getGuidePrices(),
   ]);
   mappingCache = mapping;
-  const items: MarketItem[] = (mapping as any[]).map((m) => {
+  const items: MarketItem[] = mapping.map((m) => {
     const l = latest.data[m.id] ?? {};
     const d = day.data[m.id] ?? {};
     const short = recent?.data?.[m.id];
@@ -91,10 +106,22 @@ export const getMarket = createServerFn({ method: "GET" }).handler(async () => {
       avgLow: d.avgLowPrice ?? null,
       highVol: d.highPriceVolume ?? 0,
       lowVol: d.lowPriceVolume ?? 0,
+      dailyVolumeKnown:
+        Number.isFinite(d.highPriceVolume) &&
+        d.highPriceVolume >= 0 &&
+        Number.isFinite(d.lowPriceVolume) &&
+        d.lowPriceVolume >= 0,
       guidePrice: guides[m.id]?.price ?? null,
       recentHigh: short?.avgHighPrice ?? null,
       recentLow: short?.avgLowPrice ?? null,
-      recentVolume: recent ? (short?.highPriceVolume ?? 0) + (short?.lowPriceVolume ?? 0) : null,
+      recentVolume:
+        short &&
+        Number.isFinite(short.highPriceVolume) &&
+        short.highPriceVolume >= 0 &&
+        Number.isFinite(short.lowPriceVolume) &&
+        short.lowPriceVolume >= 0
+          ? short.highPriceVolume + short.lowPriceVolume
+          : null,
     };
   });
   cache = { at: Date.now(), items };

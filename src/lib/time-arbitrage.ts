@@ -4,8 +4,8 @@ export type HourlyMarketPoint = {
   timestamp: number;
   avgHighPrice: number | null;
   avgLowPrice: number | null;
-  highPriceVolume: number;
-  lowPriceVolume: number;
+  highPriceVolume: number | null;
+  lowPriceVolume: number | null;
 };
 
 type WindowStats = {
@@ -153,6 +153,20 @@ export type UpcomingProfile = {
     month: CalendarBucketEvidence[];
   };
   validationDays: 7;
+  trainingStart: string;
+  trainingEnd: string;
+  validationStart: string;
+  validationEnd: string;
+  historyUpdatedAt: string;
+  trainingObservations: number;
+  validationMeanNetGp: number;
+  hourlyTraining: Array<{
+    hourUtc: number;
+    buyObservations: number;
+    buyMedianGp: number | null;
+    sellObservations: number;
+    sellMedianGp: number | null;
+  }>;
 };
 
 export type CalendarBucketEvidence = {
@@ -168,7 +182,11 @@ export type UpcomingAnalysis =
   | {
       status: "excluded";
       reason:
-        "insufficient-history" | "stale-history" | "no-hourly-pattern" | "no-profitable-validation";
+        | "insufficient-history"
+        | "stale-history"
+        | "no-hourly-pattern"
+        | "no-profitable-training-pattern"
+        | "no-profitable-validation";
     }
   | { status: "ready"; profile: UpcomingProfile };
 
@@ -191,6 +209,10 @@ export type UpcomingSuggestion = {
   recentVolume: number | null;
   lastTradeTimestamp: number | null;
   recentImmediateNetGp: number | null;
+  currentBuyGp: number | null;
+  currentBuyTime: number | null;
+  currentSellGp: number | null;
+  currentSellTime: number | null;
   calendarEffects: {
     weekday: CalendarBucketEvidence | null;
     month: CalendarBucketEvidence | null;
@@ -213,6 +235,7 @@ type UpcomingMarketItem = {
   limit: number | null;
   highVol: number;
   lowVol: number;
+  dailyVolumeKnown?: boolean;
   avgHigh: number | null;
   avgLow: number | null;
 };
@@ -226,6 +249,11 @@ export function prefilterUpcomingCandidates(items: UpcomingMarketItem[]) {
           ? (item.avgHigh + item.avgLow) / 2
           : (item.avgHigh ?? item.avgLow);
       return (
+        item.dailyVolumeKnown !== false &&
+        Number.isFinite(item.highVol) &&
+        item.highVol >= 0 &&
+        Number.isFinite(item.lowVol) &&
+        item.lowVol >= 0 &&
         Number.isFinite(dailyVolume) &&
         dailyVolume >= 5_000 &&
         price != null &&
@@ -267,19 +295,23 @@ export function analyzeUpcomingArbitrage(
     buyPrices: [] as number[],
     sellPrices: [] as number[],
     volume: 0,
+    volumeObservations: 0,
   }));
   for (const point of training) {
     const stats = hourly[utcHour(point.timestamp)]!;
     if (isPrice(point.avgLowPrice)) stats.buyPrices.push(point.avgLowPrice);
     if (isPrice(point.avgHighPrice)) stats.sellPrices.push(point.avgHighPrice);
-    const volume = point.highPriceVolume + point.lowPriceVolume;
-    if (Number.isFinite(volume) && volume > 0) stats.volume += volume;
+    const volume = observedHourlyVolume(point);
+    if (volume != null) {
+      stats.volume += volume;
+      stats.volumeObservations++;
+    }
   }
 
   const medians = hourly.map((stats) => ({
     buy: stats.buyPrices.length >= 8 ? median(stats.buyPrices) : null,
     sell: stats.sellPrices.length >= 8 ? median(stats.sellPrices) : null,
-    averageVolume: stats.volume / 23,
+    averageVolume: stats.volumeObservations > 0 ? stats.volume / stats.volumeObservations : null,
   }));
   const validationByTimestamp = new Map(
     history
@@ -298,15 +330,17 @@ export function analyzeUpcomingArbitrage(
     | "cycleQuantity"
     | "cycleProfitGp"
   > | null = null;
+  let hasHourlyPattern = false;
 
   for (let buyHourUtc = 0; buyHourUtc < DAY_HOURS; buyHourUtc++) {
     const buyMedian = medians[buyHourUtc]!.buy;
     const averageBuyHourVolume = medians[buyHourUtc]!.averageVolume;
-    if (buyMedian == null || averageBuyHourVolume <= 0) continue;
+    if (buyMedian == null || averageBuyHourVolume == null || averageBuyHourVolume <= 0) continue;
     for (let sellHourUtc = 0; sellHourUtc < DAY_HOURS; sellHourUtc++) {
       const hoursAfterBuy = (sellHourUtc - buyHourUtc + DAY_HOURS) % DAY_HOURS;
       const sellMedian = medians[sellHourUtc]!.sell;
       if (hoursAfterBuy < 2 || sellMedian == null) continue;
+      hasHourlyPattern = true;
       const targetBuyGp = Math.round(buyMedian);
       const targetSellGp = Math.round(sellMedian);
       if (targetBuyGp <= 0) continue;
@@ -340,7 +374,11 @@ export function analyzeUpcomingArbitrage(
     }
   }
 
-  if (!bestTraining) return { status: "excluded", reason: "no-profitable-validation" };
+  if (!bestTraining)
+    return {
+      status: "excluded",
+      reason: hasHourlyPattern ? "no-profitable-training-pattern" : "no-hourly-pattern",
+    };
 
   const hoursAfterBuy =
     (bestTraining.sellHourUtc - bestTraining.buyHourUtc + DAY_HOURS) % DAY_HOURS;
@@ -353,14 +391,12 @@ export function analyzeUpcomingArbitrage(
       validationStart + day * DAY_HOURS * HOUR_SECONDS + bestTraining.buyHourUtc * HOUR_SECONDS;
     const buy = validationByTimestamp.get(buyTimestamp);
     const sell = validationByTimestamp.get(buyTimestamp + hoursAfterBuy * HOUR_SECONDS);
-    if (buy) {
-      const observedVolume = buy.highPriceVolume + buy.lowPriceVolume;
-      if (Number.isFinite(observedVolume) && observedVolume >= 0)
-        validationBuyHourVolumes[day] = Math.floor(observedVolume);
-    }
+    const observedVolume = buy ? observedHourlyVolume(buy) : null;
+    if (observedVolume != null) validationBuyHourVolumes[day] = Math.floor(observedVolume);
     if (!buy || !sell || !isPrice(buy.avgLowPrice) || !isPrice(sell.avgHighPrice)) continue;
+    if (observedVolume == null) continue;
     const dayNet = sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice);
-    const volume = Math.floor(buy.highPriceVolume + buy.lowPriceVolume);
+    const volume = Math.floor(observedVolume);
     const dayQuantity = Math.min(limit, Math.max(0, volume));
     validationNetPerItem.push(dayNet);
     if (dayNet > 0 && dayQuantity > 0) positiveDays++;
@@ -381,6 +417,22 @@ export function analyzeUpcomingArbitrage(
       averageLosingDayNetGp: averageNegative(validationNetPerItem),
       validationBuyHourVolumes,
       validationDays: 7,
+      trainingStart: new Date(trainingStart * 1000).toISOString(),
+      trainingEnd: new Date(validationStart * 1000).toISOString(),
+      validationStart: new Date(validationStart * 1000).toISOString(),
+      validationEnd: new Date(todayStart * 1000).toISOString(),
+      historyUpdatedAt: new Date(last.timestamp * 1000).toISOString(),
+      trainingObservations: training.length,
+      validationMeanNetGp:
+        validationNetPerItem.reduce((total, value) => total + value, 0) /
+        validationNetPerItem.length,
+      hourlyTraining: hourly.map((stats, hourUtc) => ({
+        hourUtc,
+        buyObservations: stats.buyPrices.length,
+        buyMedianGp: stats.buyPrices.length >= 8 ? median(stats.buyPrices) : null,
+        sellObservations: stats.sellPrices.length,
+        sellMedianGp: stats.sellPrices.length >= 8 ? median(stats.sellPrices) : null,
+      })),
       calendar: analyzeCalendarEffects(
         history,
         bestTraining.buyHourUtc,
@@ -413,6 +465,51 @@ export function upcomingUtcHourTimestamp(hourUtc: number, nowMs: number) {
   const currentHourUtc = new Date(nowMs).getUTCHours();
   const hoursUntil = (hourUtc - currentHourUtc + DAY_HOURS) % DAY_HOURS;
   return currentHourStart + hoursUntil * HOUR_SECONDS * 1000;
+}
+
+export function upcomingTradeWindow(buyHourUtc: number, sellHourUtc: number, nowMs: number) {
+  const timing = upcomingTimingSignal(buyHourUtc, sellHourUtc, nowMs);
+  const buyAtMs = upcomingUtcHourTimestamp(buyHourUtc, nowMs);
+  const holdingHours = (sellHourUtc - buyHourUtc + DAY_HOURS) % DAY_HOURS;
+  return {
+    hoursUntilBuy: timing.hoursUntilBuy,
+    buyAtMs,
+    sellAtMs: buyAtMs + holdingHours * HOUR_SECONDS * 1000,
+    holdingHours,
+  };
+}
+
+export function calculateUpcomingTradePlan(
+  profile: UpcomingProfile,
+  limit: number | null,
+  cashGp: number | null,
+  requestedQuantity: number,
+) {
+  const validLimit = limit != null && Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+  const validCash =
+    cashGp == null || (Number.isFinite(cashGp) && cashGp >= 0)
+      ? cashGp == null
+        ? Number.POSITIVE_INFINITY
+        : Math.floor(cashGp)
+      : 0;
+  const affordableQuantity =
+    profile.targetBuyGp > 0 ? Math.floor(validCash / profile.targetBuyGp) : 0;
+  const maxQuantity = Math.max(0, Math.min(profile.cycleQuantity, validLimit, affordableQuantity));
+  const quantity = Math.max(
+    0,
+    Math.min(Number.isFinite(requestedQuantity) ? Math.floor(requestedQuantity) : 0, maxQuantity),
+  );
+  const taxPerItemGp = geTax(profile.targetSellGp);
+  const netProfitPerItemGp = profile.targetSellGp - profile.targetBuyGp - taxPerItemGp;
+  return {
+    quantity,
+    maxQuantity,
+    capitalRequiredGp: quantity * profile.targetBuyGp,
+    taxPerItemGp,
+    totalGeTaxGp: quantity * taxPerItemGp,
+    netProfitPerItemGp,
+    estimatedNetProfitGp: quantity * netProfitPerItemGp,
+  };
 }
 
 export function formatLocalArbitrageTime(
@@ -460,6 +557,11 @@ export function rankUpcomingSuggestions(
     recentLow?: number | null;
     highTime?: number | null;
     lowTime?: number | null;
+    dailyVolumeKnown?: boolean;
+    currentBuyGp?: number | null;
+    currentBuyTime?: number | null;
+    currentSellGp?: number | null;
+    currentSellTime?: number | null;
   }>,
   nowMs: number,
   cash: number | null,
@@ -548,6 +650,10 @@ export function rankUpcomingSuggestions(
         recentVolume,
         lastTradeTimestamp,
         recentImmediateNetGp,
+        currentBuyGp: item.currentBuyGp ?? null,
+        currentBuyTime: item.currentBuyTime ?? null,
+        currentSellGp: item.currentSellGp ?? null,
+        currentSellTime: item.currentSellTime ?? null,
         calendarEffects: { weekday, month },
       },
     ];
@@ -667,6 +773,21 @@ const MIN_TEST_PAIRS = 3;
 
 function isPrice(value: number | null): value is number {
   return value != null && Number.isFinite(value) && value > 0;
+}
+
+function observedHourlyVolume(point: HourlyMarketPoint) {
+  const { highPriceVolume, lowPriceVolume } = point;
+  if (
+    highPriceVolume == null ||
+    lowPriceVolume == null ||
+    !Number.isFinite(highPriceVolume) ||
+    !Number.isFinite(lowPriceVolume) ||
+    highPriceVolume < 0 ||
+    lowPriceVolume < 0
+  )
+    return null;
+  const volume = highPriceVolume + lowPriceVolume;
+  return Number.isFinite(volume) ? volume : null;
 }
 
 function normalizedPoints(points: HourlyMarketPoint[], nowMs: number) {

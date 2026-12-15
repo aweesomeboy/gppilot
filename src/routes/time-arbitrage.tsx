@@ -1,10 +1,20 @@
 import { useQuery, useQueryClient, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
 import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Clock3, Search, TrendingUp } from "lucide-react";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { Button } from "@/components/ui/button";
 import { ListFilters, type FilterField, type FilterPreset } from "@/components/ListFilters";
-import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
+import { fmt, geTax, iconUrl, marketQuery, slugify } from "@/lib/osrs";
 import { getTimeseries, getTimeseriesBatch, type TimeseriesBatchEntry } from "@/lib/osrs.functions";
 import { TIMESERIES_BATCH_CONCURRENCY, TIMESERIES_BATCH_SIZE } from "@/lib/time-series-batch";
 import { emptyFilters, matchesMembership, matchesRanges, rangeBound } from "@/lib/list-filters";
@@ -12,15 +22,17 @@ import {
   allocateUpcomingBankroll,
   analyzeUpcomingArbitrage,
   analyzeTimeArbitrage,
+  calculateUpcomingTradePlan,
   formatLocalArbitrageTime,
   formatLocalTimeContext,
   formatTimeArbitrageRange,
-  formatUpcomingTimingLabel,
   getLocalTimeContext,
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
+  upcomingTradeWindow,
   upcomingUtcHourTimestamp,
   type UpcomingAnalysis,
+  type UpcomingSuggestion,
   type TimeArbitrageAnalysis,
 } from "@/lib/time-arbitrage";
 import {
@@ -35,8 +47,11 @@ import type { MarketItem } from "@/lib/osrs.functions";
 
 const UPCOMING_FILTER_FIELDS: FilterField[] = [
   { key: "cash", label: "Cash Stack", unit: "gp" },
-  { key: "winRate", label: "Min Win Rate", unit: "/7" },
-  { key: "windowHours", label: "Window Timing", unit: "hours" },
+  { key: "profit", label: "Minimum Net Profit / item", unit: "gp" },
+  { key: "roi", label: "Minimum ROI", unit: "%" },
+  { key: "volume", label: "Minimum Daily Volume", unit: "items" },
+  { key: "holdingHours", label: "Maximum Holding Duration", unit: "hours" },
+  { key: "windowHours", label: "Time Until Buy Window", unit: "hours" },
 ];
 const UPCOMING_FILTER_PRESETS: FilterPreset[] = [
   {
@@ -52,26 +67,67 @@ const UPCOMING_FILTER_PRESETS: FilterPreset[] = [
     ],
   },
   {
-    key: "winRate",
-    label: "Min Win Rate",
+    key: "profit",
+    label: "Min Profit / item",
     side: "min",
     options: [
-      ["5/7", "5"],
-      ["6/7", "6"],
-      ["7/7", "7"],
+      ["Any", ""],
+      ["10k", "10000"],
+      ["50k", "50000"],
+      ["100k", "100000"],
+    ],
+  },
+  {
+    key: "roi",
+    label: "Min ROI",
+    side: "min",
+    options: [
+      ["Any", ""],
+      ["1%", "1"],
+      ["3%", "3"],
+      ["5%", "5"],
+      ["10%", "10"],
+    ],
+  },
+  {
+    key: "volume",
+    label: "Min Daily Volume",
+    side: "min",
+    options: [
+      ["Any", ""],
+      ["5k", "5000"],
+      ["20k", "20000"],
+      ["100k", "100000"],
+    ],
+  },
+  {
+    key: "holdingHours",
+    label: "Max Hold",
+    side: "max",
+    options: [
+      ["Any", ""],
+      ["4h", "4"],
+      ["8h", "8"],
+      ["12h", "12"],
+      ["24h", "24"],
     ],
   },
   {
     key: "windowHours",
-    label: "Window Timing",
+    label: "Buy Window In",
     side: "max",
     options: [
-      ["Next 3 Hours", "3"],
-      ["Next 6 Hours", "6"],
-      ["All 24h", "24"],
+      ["Any", ""],
+      ["3h", "3"],
+      ["6h", "6"],
+      ["12h", "12"],
+      ["24h", "24"],
     ],
   },
 ];
+
+type OpportunityStrategy = "all" | "upcoming" | "now" | "strong";
+type OpportunitySort = "soonest" | "profit" | "roi" | "volume" | "validation";
 
 const historyQuery = (id: number) =>
   queryOptions({
@@ -143,9 +199,12 @@ async function loadUpcomingProfiles(
         }
         queryClient.setQueryData(historyQuery(item.id).queryKey, response.points);
         const analysis = analyzeUpcomingArbitrage(response.points, item.limit, nowMs);
-        const cachedProfile = createCachedUpcomingProfile(analysis, nowMs);
+        const cachedProfile =
+          analysis.status === "excluded" && analysis.reason === "stale-history"
+            ? null
+            : createCachedUpcomingProfile(analysis, nowMs);
         results[index] = { id: item.id, analysis };
-        cacheUpdates[String(item.id)] = cachedProfile;
+        if (cachedProfile) cacheUpdates[String(item.id)] = cachedProfile;
         onEntry?.(results[index]!);
       }
     } catch (error) {
@@ -165,16 +224,17 @@ async function loadUpcomingProfiles(
 export const Route = createFileRoute("/time-arbitrage")({
   head: () => ({
     meta: [
-      { title: "OSRS Upcoming Time-Arbitrage Suggestions — Flipstone" },
+      { title: "OSRS Time-Arbitrage Screener — Flipstone" },
       {
         name: "description",
         content:
-          "Browse upcoming OSRS Grand Exchange buy windows backed by median hourly prices and seven-day validation.",
+          "Screen historical OSRS Grand Exchange buy and sell windows against current quotes and separate seven-day validation.",
       },
-      { property: "og:title", content: "OSRS Upcoming Time-Arbitrage Suggestions" },
+      { property: "og:title", content: "OSRS Time-Arbitrage Screener" },
       {
         property: "og:description",
-        content: "Historically measured hourly buy windows with seven-day validation.",
+        content:
+          "Historical hourly patterns, current quote checks, and separate seven-day validation.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -203,6 +263,10 @@ function TimeArbitragePage() {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<MarketItem | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [plannedQuantities, setPlannedQuantities] = useState<Record<number, number>>({});
+  const [strategy, setStrategy] = useState<OpportunityStrategy>("upcoming");
+  const [sortBy, setSortBy] = useState<OpportunitySort>("soonest");
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [timeZone, setTimeZone] = useState("UTC");
   const [locale, setLocale] = useState("en-GB");
@@ -212,10 +276,6 @@ function TimeArbitragePage() {
   const [scanProgress, setScanProgress] = useState<UpcomingScanProgress | null>(null);
   const [filters, setFilters] = useState(() => {
     const initial = emptyFilters();
-    initial.ranges = {
-      winRate: { min: "5", max: "" },
-      windowHours: { min: "", max: "3" },
-    };
     return initial;
   });
 
@@ -339,6 +399,10 @@ function TimeArbitragePage() {
             recentLow: item.recentLow ?? null,
             highTime: item.highTime,
             lowTime: item.lowTime,
+            currentBuyGp: item.low,
+            currentBuyTime: item.lowTime,
+            currentSellGp: item.high,
+            currentSellTime: item.highTime,
           },
         ];
       }),
@@ -351,15 +415,51 @@ function TimeArbitragePage() {
     const opportunityRanges = Object.fromEntries(
       Object.entries(filters.ranges).filter(([key]) => key !== "cash"),
     );
-    return rankedSuggestions.filter(
-      (entry) =>
+    const filtered = rankedSuggestions.filter((entry) => {
+      const holdingHours = (entry.profile.sellHourUtc - entry.profile.buyHourUtc + 24) % 24;
+      const strategyMatches =
+        strategy === "all" ||
+        (strategy === "upcoming" && entry.hoursUntilBuy > 0) ||
+        (strategy === "now" && entry.hoursUntilBuy === 0) ||
+        (strategy === "strong" && entry.profile.positiveDays >= 6);
+      return (
+        strategyMatches &&
         matchesMembership(entry.members, filters.membership) &&
         matchesRanges(
-          { winRate: entry.profile.positiveDays, windowHours: entry.hoursUntilBuy },
+          {
+            profit: entry.profile.netProfitGp,
+            roi: entry.profile.roiPercent,
+            volume: entry.dailyVolume,
+            holdingHours,
+            windowHours: entry.hoursUntilBuy,
+          },
           opportunityRanges,
-        ),
-    );
-  }, [rankedSuggestions, cashInvalid, filters]);
+        )
+      );
+    });
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (sortBy === "profit") {
+        const quantityFor = (entry: UpcomingSuggestion) =>
+          calculateUpcomingTradePlan(
+            entry.profile,
+            entry.limit,
+            cash,
+            plannedQuantities[entry.id] ?? entry.estimatedQuantity,
+          ).estimatedNetProfitGp;
+        return quantityFor(b) - quantityFor(a);
+      }
+      if (sortBy === "roi") return b.profile.roiPercent - a.profile.roiPercent;
+      if (sortBy === "volume") return b.dailyVolume - a.dailyVolume;
+      if (sortBy === "validation")
+        return (
+          b.profile.positiveDays - a.profile.positiveDays ||
+          b.profile.validationMeanNetGp - a.profile.validationMeanNetGp
+        );
+      return a.hoursUntilBuy - b.hoursUntilBuy;
+    });
+    return sorted;
+  }, [rankedSuggestions, cashInvalid, filters, strategy, sortBy, plannedQuantities, cash]);
   const scanSummary = useMemo(() => {
     const counts = {
       validated: scanEntries.filter((entry) => entry.analysis?.status === "ready").length,
@@ -375,6 +475,11 @@ function TimeArbitragePage() {
       stale: scanEntries.filter(
         (entry) =>
           entry.analysis?.status === "excluded" && entry.analysis.reason === "stale-history",
+      ).length,
+      failedTraining: scanEntries.filter(
+        (entry) =>
+          entry.analysis?.status === "excluded" &&
+          entry.analysis.reason === "no-profitable-training-pattern",
       ).length,
       unavailable: scanEntries.filter(
         (entry) =>
@@ -403,19 +508,17 @@ function TimeArbitragePage() {
   );
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-8">
+    <main className="mx-auto w-full max-w-[1920px] px-4 py-8">
       <header className="mb-6">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold">
           <Clock3 className="h-4 w-4" />
-          Upcoming suggestions
+          Historical patterns · current quote checks
         </div>
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">
-          Upcoming Time-Arbitrage Suggestions
-        </h1>
+        <h1 className="font-display text-2xl font-bold sm:text-3xl">Time-Arbitrage Screener</h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          Find items whose historically measured buy window is approaching. Suggestions use median
-          hourly prices from available history older than seven days, then validate the unchanged
-          schedule against the seven most recent complete UTC days before showing it.
+          Find historically cheaper buying windows and stronger selling windows, then compare that
+          plan with today’s quotes. Historical targets are estimates, not executable prices; the
+          seven-day validation period is kept separate from the training data.
         </p>
       </header>
 
@@ -427,7 +530,7 @@ function TimeArbitragePage() {
           <div className="flex items-center gap-2">
             <Clock3 className="h-4 w-4 text-gold" aria-hidden="true" />
             <h2 id="upcoming-suggestions-title" className="font-semibold">
-              Upcoming Time-Arbitrage Opportunities
+              Historical opportunities
             </h2>
           </div>
           {nowMs != null && (
@@ -447,26 +550,24 @@ function TimeArbitragePage() {
           </p>
         )}
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-          Only items with at least 5,000 units of observed volume/day, a 24h average price of at
-          least 500 gp, and a known 4h limit are scanned. Training medians use avgLowPrice for the
-          target buy and avgHighPrice for the target sell, at least two UTC hours apart. Cycle
-          quantity is capped by both the 4h limit and average hourly volume at the buy hour. Net
-          profit includes the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M).
-          Seven-day validation requires at least 5 profitable days and positive total net.
+          Only items with at least 5,000 units of known observed volume/day, a 24h average price of
+          at least 500 gp, and a known 4h limit are scanned. Training medians use avgLowPrice for
+          the target buy and avgHighPrice for the target sell, at least two UTC hours apart. Planned
+          quantity is capped by cash, the known 4h limit, and observed buy-hour volume. Net profit
+          includes the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M). Seven-day
+          validation requires at least 5 profitable days and positive total net.
         </p>
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-          The sampled Wiki 1h endpoint returned up to 365 hourly observations (about 15 days).
-          Reserving the latest seven days for validation can leave only about eight days for
-          training; each UTC-hour median also requires at least eight observations. Sparse history
-          is reported as insufficient data, not as evidence of a loss or a profitable pattern.
+          The training period uses history before the latest seven complete UTC days. Each hourly
+          target requires at least eight observations. Sparse or stale history is excluded with a
+          reason, not treated as zero-priced or unprofitable.
         </p>
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-          Execution evidence shows recent five-minute trading activity, latest observed trade time,
-          and how often validation-hour volume matched the planned size; none is a fill probability.
-          Downside uses the worst and lower-quartile validation outcomes. Weekday signals need 84
-          training days plus 28 separate holdout days; month-of-year signals need a year for
-          training and a separate year for validation. Only matching directions in both periods
-          affect rank.
+          Recent five-minute activity, the latest observed trade time, and validation-hour volume
+          are evidence only; none is a fill probability. Downside uses the worst and lower-quartile
+          validation outcomes. Weekday signals need 84 training days plus 28 separate holdout days;
+          month-of-year signals need a year for training and a separate year for validation. Only
+          matching directions in both periods affect rank.
         </p>
         {cacheError && (
           <p role="status" className="mt-2 text-xs text-gold">
@@ -479,6 +580,35 @@ function TimeArbitragePage() {
           </p>
         )}
 
+        <div className="border-y border-border py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-20 shrink-0 text-xs font-semibold text-muted-foreground">
+              Strategy
+            </span>
+            {(
+              [
+                ["All", "all"],
+                ["Upcoming Buy Windows", "upcoming"],
+                ["Buy Window Now", "now"],
+                ["Historically Strong Patterns", "strong"],
+              ] as const
+            ).map(([label, choice]) => (
+              <Button
+                key={choice}
+                size="sm"
+                variant={strategy === choice ? "secondary" : "ghost"}
+                aria-pressed={strategy === choice}
+                onClick={() => setStrategy(choice)}
+                className={`h-10 rounded-full px-3 text-xs ${strategy === choice ? "text-gold" : "text-muted-foreground"}`}
+              >
+                {label}
+              </Button>
+            ))}
+            <span className="text-xs text-muted-foreground">
+              Strong patterns have at least 6 positive days in the separate 7-day validation.
+            </span>
+          </div>
+        </div>
         <ListFilters
           value={filters}
           onChange={setFilters}
@@ -487,6 +617,30 @@ function TimeArbitragePage() {
           count={visibleSuggestions.length}
           showProfitable={false}
         />
+        <div className="flex flex-wrap items-center gap-3 border-b border-border py-3">
+          <label
+            htmlFor="time-arbitrage-sort"
+            className="w-20 text-xs font-semibold text-muted-foreground"
+          >
+            Sorting
+          </label>
+          <select
+            id="time-arbitrage-sort"
+            aria-label="Sort opportunities"
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value as OpportunitySort)}
+            className="h-10 max-w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
+          >
+            <option value="soonest">Soonest Buy Window</option>
+            <option value="profit">Highest Estimated Total Profit</option>
+            <option value="roi">Highest ROI</option>
+            <option value="volume">Highest Volume</option>
+            <option value="validation">Strongest Historical Validation</option>
+          </select>
+          <span className="text-xs text-muted-foreground">
+            {visibleSuggestions.length.toLocaleString()} matching patterns
+          </span>
+        </div>
 
         <p className="mt-3 text-xs text-muted-foreground">
           {candidates.length.toLocaleString()} eligible items ·{" "}
@@ -552,31 +706,56 @@ function TimeArbitragePage() {
             </Button>
           </p>
         )}
+        {scanSummary.stale > 0 && (
+          <p role="status" className="mt-3 text-xs text-gold">
+            {scanSummary.stale} item(s) had stale hourly history and were excluded. Stale results
+            are not cached, so you can retry to check for refreshed observations.{" "}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto p-0 text-gold underline"
+              onClick={() => upcomingScan.refetch()}
+            >
+              Retry stale histories
+            </Button>
+          </p>
+        )}
         {scanEntries.length > 0 && visibleSuggestions.length > 0 && (
           <div
             role="region"
-            aria-label="Upcoming arbitrage suggestions table"
+            aria-label="Time-arbitrage opportunities table"
             tabIndex={0}
-            className="mt-4 overflow-x-auto rounded-md border border-border"
+            className="mt-4 w-full max-w-full overflow-x-auto rounded-md border border-border"
           >
-            <table className="w-full min-w-[1440px] border-separate border-spacing-0 text-sm">
-              <caption className="sr-only">Upcoming Time-Arbitrage Opportunities</caption>
-              <thead className="sticky top-0 bg-muted/50 text-xs text-muted-foreground">
+            <table className="w-full min-w-[2250px] border-separate border-spacing-0 text-sm">
+              <caption className="sr-only">
+                Historical time-arbitrage opportunities and current quotes
+              </caption>
+              <thead className="bg-muted text-xs text-muted-foreground">
                 <tr>
                   {[
                     "Item",
-                    "Timing Signal",
-                    "Target Buy",
-                    "Target Sell",
-                    "Net Profit",
+                    "Current Buy",
+                    "Current Sell",
+                    "Historical Target Buy",
+                    "Historical Target Sell",
+                    "Next Buy / Sell Window",
+                    "Until Buy",
+                    "Planned Hold",
+                    "Est. Net / item",
                     "ROI",
-                    "Est. Cycle Profit",
-                    "7d Win Rate",
-                    "Execution Evidence",
-                    "Downside (7d)",
-                    "Calendar Evidence",
+                    "Known 4h Limit",
+                    "Observed Daily Volume",
+                    "Affordable Qty",
+                    "Est. Total Net",
+                    "7d Validation",
+                    "History Freshness",
                   ].map((heading) => (
-                    <th key={heading} scope="col" className="px-3 py-3 text-left font-medium">
+                    <th
+                      key={heading}
+                      scope="col"
+                      className={`px-3 py-3 text-left font-medium ${heading === "Item" ? "sticky left-0 z-10 bg-muted" : ""}`}
+                    >
                       {heading}
                     </th>
                   ))}
@@ -584,151 +763,166 @@ function TimeArbitragePage() {
               </thead>
               <tbody>
                 {visibleSuggestions.map((entry) => {
-                  const timingClass =
-                    entry.signal === "buy-now"
-                      ? "bg-up/15 text-up"
-                      : entry.signal === "buy-in"
-                        ? "bg-gold/15 text-gold"
-                        : entry.signal === "sell-window"
-                          ? "bg-down/15 text-down"
-                          : "bg-muted text-muted-foreground";
-                  const buyAt = upcomingUtcHourTimestamp(
+                  const window = upcomingTradeWindow(
                     entry.profile.buyHourUtc,
+                    entry.profile.sellHourUtc,
                     nowMs ?? Date.now(),
                   );
-                  const sellAt =
-                    buyAt +
-                    ((entry.profile.sellHourUtc - entry.profile.buyHourUtc + 24) % 24) *
-                      60 *
-                      60 *
-                      1000;
+                  const quantity = plannedQuantities[entry.id] ?? entry.estimatedQuantity;
+                  const tradePlan = calculateUpcomingTradePlan(
+                    entry.profile,
+                    entry.limit,
+                    cash,
+                    quantity,
+                  );
                   return (
-                    <tr
-                      key={entry.id}
-                      tabIndex={0}
-                      aria-label={`Load ${entry.name} in the hourly analyzer`}
-                      onClick={() => {
-                        const item = itemById.get(entry.id);
-                        if (item) {
-                          setSelected(item);
-                          setQuery("");
-                        }
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          const item = itemById.get(entry.id);
-                          if (item) {
-                            setSelected(item);
-                            setQuery("");
-                          }
-                        }
-                      }}
-                      className="cursor-pointer border-t border-border/60 odd:bg-muted/20 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
-                          <img
-                            src={iconUrl(entry.icon)}
-                            alt=""
-                            className="h-7 w-7 object-contain"
-                          />
-                          <span className="font-medium text-gold">{entry.name}</span>
-                        </div>
-                        <span className="ml-9 text-[10px] text-muted-foreground">
-                          {entry.members ? "Members" : "F2P"} · {entry.dailyVolume.toLocaleString()}{" "}
-                          items/day
-                        </span>
-                      </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${timingClass}`}
-                        >
-                          {formatUpcomingTimingLabel(
-                            entry.profile.buyHourUtc,
-                            entry.profile.sellHourUtc,
-                            nowMs ?? Date.now(),
-                            timeZone,
-                            locale,
-                          )}
-                        </span>
-                        <span className="mt-1 block whitespace-nowrap text-xs text-muted-foreground">
-                          Buy {formatLocalArbitrageTime(buyAt, timeZone, locale)} · Sell{" "}
-                          {formatLocalArbitrageTime(sellAt, timeZone, locale)} ({timeZone})
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {fmt(entry.profile.targetBuyGp)} gp
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {fmt(entry.profile.targetSellGp)} gp
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          Exit {formatLocalArbitrageTime(sellAt, timeZone, locale)} ({timeZone})
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-up">
-                        {fmt(entry.profile.netProfitGp)} gp
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {entry.profile.roiPercent.toFixed(1)}%
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {fmt(entry.cycleProfitGp)} gp
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {entry.estimatedQuantity.toLocaleString()} items
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {entry.profile.positiveDays}/7
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {((entry.profile.positiveDays / 7) * 100).toFixed(0)}%
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-xs">
-                        <span className="block">
-                          5m volume (items):{" "}
-                          {entry.recentVolume == null
-                            ? "unknown"
-                            : entry.recentVolume.toLocaleString()}
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          Last trade: {formatTradeAge(entry.lastTradeTimestamp, nowMs)}
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          Buy-hour volume met planned size: {entry.volumeCoverageDays}/
-                          {entry.volumeCoverageSamples || "?"} days
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          5m net spread: {fmt(entry.recentImmediateNetGp)} gp
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-xs">
-                        <span className="block font-mono">
-                          P25 validation cycle:{" "}
-                          {fmt(
-                            entry.profile.validationLowerQuartileNetGp * entry.estimatedQuantity,
-                          )}{" "}
-                          gp
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          Worst day: {fmt(entry.profile.worstValidationNetGp)} gp/item
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          Avg losing day: {fmt(entry.profile.averageLosingDayNetGp)} gp/item
-                        </span>
-                        <span className="mt-1 block text-muted-foreground">
-                          Matched days: {entry.profile.validationSamples}/7
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-xs">
-                        <span className="block">
-                          Weekday: {calendarEvidenceLabel(entry.calendarEffects.weekday, "weekday")}
-                        </span>
-                        <span className="mt-1 block">
-                          Month: {calendarEvidenceLabel(entry.calendarEffects.month, "month")}
-                        </span>
-                      </td>
-                    </tr>
+                    <Fragment key={entry.id}>
+                      <tr
+                        key={entry.id}
+                        className="border-t border-border/60 odd:bg-muted/20 hover:bg-accent/50"
+                      >
+                        <td className="sticky left-0 z-[1] min-w-56 bg-card px-3 py-3">
+                          <div className="flex items-center gap-2">
+                            <img
+                              src={iconUrl(entry.icon)}
+                              alt=""
+                              className="h-7 w-7 shrink-0 object-contain"
+                            />
+                            <a
+                              href={`/item/${slugify(entry.name)}`}
+                              className="font-medium text-gold hover:underline"
+                            >
+                              {entry.name}
+                            </a>
+                          </div>
+                          <div className="ml-9 mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <span>{entry.members ? "Members" : "F2P"}</span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-expanded={expandedId === entry.id}
+                              aria-controls={`trade-plan-${entry.id}`}
+                              onClick={() =>
+                                setExpandedId((current) => (current === entry.id ? null : entry.id))
+                              }
+                              className="h-auto p-0 text-[10px] text-gold underline"
+                            >
+                              {expandedId === entry.id ? "Hide plan" : "Trade plan"}
+                            </Button>
+                          </div>
+                        </td>
+                        <QuoteCell
+                          price={entry.currentBuyGp}
+                          timestamp={entry.currentBuyTime}
+                          nowMs={nowMs}
+                          timeZone={timeZone}
+                          locale={locale}
+                          label="Current buy quote"
+                        />
+                        <QuoteCell
+                          price={entry.currentSellGp}
+                          timestamp={entry.currentSellTime}
+                          nowMs={nowMs}
+                          timeZone={timeZone}
+                          locale={locale}
+                          label="Current sell quote"
+                        />
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {fmt(entry.profile.targetBuyGp)} gp
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            Historical target
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {fmt(entry.profile.targetSellGp)} gp
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            Historical target
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          <span className="block">
+                            {window.hoursUntilBuy === 0
+                              ? "Buy window now"
+                              : `Buy ${formatLocalArbitrageTime(window.buyAtMs, timeZone, locale)}`}
+                          </span>
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            Sell {formatLocalArbitrageTime(window.sellAtMs, timeZone, locale)} ·{" "}
+                            {timeZone}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          {window.hoursUntilBuy === 0 ? "Now" : `${window.hoursUntilBuy}h`}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          {window.holdingHours}h planned
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono text-up">
+                          {fmt(entry.profile.netProfitGp)} gp
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {entry.profile.roiPercent.toFixed(1)}%
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {entry.limit.toLocaleString()} items
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {entry.dailyVolume.toLocaleString()} items
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            24h observed
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono">
+                          {tradePlan.quantity.toLocaleString()} items
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-mono text-up">
+                          {fmt(tradePlan.estimatedNetProfitGp)} gp
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3">
+                          {entry.profile.positiveDays}/7 positive days
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            {entry.profile.validationSamples} matched ·{" "}
+                            {fmt(entry.profile.validationMeanNetGp)} gp/window
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-xs">
+                          {formatTradeAge(Date.parse(entry.profile.historyUpdatedAt) / 1000, nowMs)}
+                          <span className="mt-1 block text-muted-foreground">
+                            {formatLocalArbitrageTime(
+                              Date.parse(entry.profile.historyUpdatedAt),
+                              timeZone,
+                              locale,
+                              true,
+                            )}{" "}
+                            ({timeZone})
+                          </span>
+                        </td>
+                      </tr>
+                      {expandedId === entry.id && (
+                        <tr key={`${entry.id}-plan`}>
+                          <td
+                            id={`trade-plan-${entry.id}`}
+                            colSpan={16}
+                            className="bg-background p-3 sm:p-5"
+                          >
+                            <TradePlan
+                              entry={entry}
+                              cashGp={cash}
+                              nowMs={nowMs}
+                              timeZone={timeZone}
+                              locale={locale}
+                              requestedQuantity={quantity}
+                              onQuantityChange={(next) =>
+                                setPlannedQuantities((current) => ({
+                                  ...current,
+                                  [entry.id]: next,
+                                }))
+                              }
+                            />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -775,14 +969,15 @@ function TimeArbitragePage() {
         {!upcomingScan.isFetching && upcomingScan.data && visibleSuggestions.length === 0 && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
             {scanSummary.validated > 0
-              ? `${scanSummary.validated} item(s) passed statistical validation, but none match the current cash, membership, win-rate, and timing filters. Try the All 24h timing preset to explore validated windows outside the next few hours.`
-              : `No items passed statistical validation in this scan. ${scanSummary.insufficientHistory} had insufficient hourly history, ${scanSummary.failedValidation} failed the 5-of-7 profitable-day and positive-net test, ${scanSummary.stale} had stale history, and ${scanSummary.unavailable} histories were unavailable. Missing history is not treated as an unprofitable signal.`}
+              ? `${scanSummary.validated} item(s) passed historical validation, but none match the current strategy and filters. Try All under Strategy or Reset all to broaden the results.`
+              : `No items passed historical validation in this scan. ${scanSummary.insufficientHistory} had insufficient hourly history, ${scanSummary.failedTraining} had no positive training pattern, ${scanSummary.failedValidation} failed the 5-of-7 profitable-day and positive-net test, ${scanSummary.stale} had stale history, and ${scanSummary.unavailable} had no supported hourly pattern or unavailable history. Missing history is not treated as an unprofitable signal.`}
           </p>
         )}
         <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
           Historical scenarios only: hourly averages are not executable quotes, observed volume is
-          not guaranteed liquidity, and recommendations do not guarantee fills or earnings. Click a
-          row to load its hourly history below.
+          not guaranteed liquidity, and estimates do not guarantee fills or earnings. Expand a Trade
+          plan for hourly observations and the separate validation results; use item search below
+          for the additional two-period hourly analyzer.
         </p>
       </section>
 
@@ -880,6 +1075,320 @@ function TimeArbitragePage() {
         />
       )}
     </main>
+  );
+}
+
+function QuoteCell({
+  price,
+  timestamp,
+  nowMs,
+  timeZone,
+  locale,
+  label,
+}: {
+  price: number | null;
+  timestamp: number | null;
+  nowMs: number | null;
+  timeZone: string;
+  locale: string;
+  label: string;
+}) {
+  const validTimestamp =
+    timestamp != null && Number.isFinite(timestamp) && timestamp > 0 ? timestamp : null;
+  return (
+    <td className="whitespace-nowrap px-3 py-3 font-mono">
+      {price != null && Number.isFinite(price) && price > 0 ? `${fmt(price)} gp` : "unknown"}
+      <span className="mt-1 block font-sans text-xs text-muted-foreground">
+        {validTimestamp == null
+          ? "Quote time unknown"
+          : `${formatLocalArbitrageTime(validTimestamp * 1000, timeZone, locale, true)} · ${formatTradeAge(validTimestamp, nowMs)} (${timeZone})`}
+      </span>
+      <span className="sr-only">{label}</span>
+    </td>
+  );
+}
+
+function TradePlan({
+  entry,
+  cashGp,
+  nowMs,
+  timeZone,
+  locale,
+  requestedQuantity,
+  onQuantityChange,
+}: {
+  entry: UpcomingSuggestion;
+  cashGp: number | null;
+  nowMs: number | null;
+  timeZone: string;
+  locale: string;
+  requestedQuantity: number;
+  onQuantityChange: (quantity: number) => void;
+}) {
+  const { profile } = entry;
+  const plan = calculateUpcomingTradePlan(profile, entry.limit, cashGp, requestedQuantity);
+  const knownValidationVolumes = profile.validationBuyHourVolumes.filter(
+    (volume): volume is number => volume != null && Number.isFinite(volume),
+  );
+  const validationVolumeCoverage =
+    plan.quantity > 0
+      ? knownValidationVolumes.filter((volume) => volume >= plan.quantity).length
+      : 0;
+  const currentBuy =
+    entry.currentBuyGp != null && Number.isFinite(entry.currentBuyGp) && entry.currentBuyGp > 0
+      ? entry.currentBuyGp
+      : null;
+  const currentSell =
+    entry.currentSellGp != null && Number.isFinite(entry.currentSellGp) && entry.currentSellGp > 0
+      ? entry.currentSellGp
+      : null;
+  const currentNet =
+    currentBuy != null && currentSell != null
+      ? currentSell - currentBuy - geTax(currentSell)
+      : null;
+  const quotesMeetTargets =
+    currentBuy != null &&
+    currentSell != null &&
+    currentBuy <= profile.targetBuyGp &&
+    currentSell >= profile.targetSellGp;
+  const quoteTimestamps = [entry.currentBuyTime, entry.currentSellTime].filter(
+    (timestamp): timestamp is number =>
+      timestamp != null && Number.isFinite(timestamp) && timestamp > 0,
+  );
+  const quotesStale =
+    nowMs != null &&
+    quoteTimestamps.length > 0 &&
+    quoteTimestamps.some((timestamp) => nowMs - timestamp * 1000 > 60 * 60 * 1000);
+  const trainingRange = formatTimeArbitrageRange(
+    profile.trainingStart,
+    profile.trainingEnd,
+    timeZone,
+    locale,
+  );
+  const validationRange = formatTimeArbitrageRange(
+    profile.validationStart,
+    profile.validationEnd,
+    timeZone,
+    locale,
+  );
+  const chartData = profile.hourlyTraining.map((hour) => ({
+    hour: `${String(hour.hourUtc).padStart(2, "0")}:00`,
+    "Buy target": hour.buyMedianGp,
+    "Sell target": hour.sellMedianGp,
+  }));
+  const window = upcomingTradeWindow(profile.buyHourUtc, profile.sellHourUtc, nowMs ?? Date.now());
+
+  return (
+    <section className="space-y-4" aria-label={`${entry.name} expanded trade plan`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h3 className="font-semibold">{entry.name} · historical trade plan</h3>
+          <p className="text-xs text-muted-foreground">
+            Window schedule is not an expected fill or completion time. Targets and observed volume
+            are historical evidence only.
+          </p>
+        </div>
+        <span className="text-xs text-muted-foreground">
+          Latest history observation:{" "}
+          {formatLocalArbitrageTime(Date.parse(profile.historyUpdatedAt), timeZone, locale, true)} (
+          {timeZone})
+        </span>
+      </div>
+
+      <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+        <div className="min-w-0 rounded-md border border-border p-3">
+          <h4 className="text-sm font-semibold">Training-period hourly pattern</h4>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Median hourly prices from {trainingRange}. Each series shows its available observation
+            count; missing buckets remain blank.
+          </p>
+          <div className="mt-3 h-64 min-w-0">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis
+                  dataKey="hour"
+                  interval={5}
+                  tick={{ fontSize: 11 }}
+                  stroke="hsl(var(--muted-foreground))"
+                />
+                <YAxis
+                  width={72}
+                  tickFormatter={(value: number) => fmt(value, true)}
+                  tick={{ fontSize: 11 }}
+                  stroke="hsl(var(--muted-foreground))"
+                />
+                <Tooltip formatter={(value) => `${fmt(Number(value))} gp`} />
+                <Legend />
+                <Line
+                  type="monotone"
+                  dataKey="Buy target"
+                  stroke="var(--chart-1)"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="Sell target"
+                  stroke="var(--chart-2)"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="max-h-44 overflow-auto rounded border border-border/70">
+            <table className="w-full min-w-[400px] text-xs">
+              <thead className="sticky top-0 bg-card text-muted-foreground">
+                <tr>
+                  <th className="p-2 text-left">UTC hour</th>
+                  <th className="p-2 text-right">Buy median / obs.</th>
+                  <th className="p-2 text-right">Sell median / obs.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profile.hourlyTraining.map((hour) => (
+                  <tr key={hour.hourUtc} className="border-t border-border/50">
+                    <td className="p-2 font-mono">{hourLabel(hour.hourUtc)}</td>
+                    <td className="p-2 text-right font-mono">
+                      {fmt(hour.buyMedianGp)} · {hour.buyObservations}
+                    </td>
+                    <td className="p-2 text-right font-mono">
+                      {fmt(hour.sellMedianGp)} · {hour.sellObservations}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {profile.trainingObservations.toLocaleString()} training observations ·{" "}
+            {profile.validationSamples} matched validation windows. Training and validation are
+            disjoint; validation did not select the schedule.
+          </p>
+        </div>
+
+        <div className="space-y-4 rounded-md border border-border p-3">
+          <div>
+            <h4 className="text-sm font-semibold">Planned quantity and estimates</h4>
+            <label className="mt-3 block max-w-xs text-xs text-muted-foreground">
+              Chosen quantity (max {plan.maxQuantity.toLocaleString()})
+              <input
+                type="number"
+                min={0}
+                max={plan.maxQuantity}
+                step={1}
+                aria-label="Chosen quantity"
+                value={plan.quantity}
+                onChange={(event) => onQuantityChange(Number(event.currentTarget.value) || 0)}
+                className="mt-1 h-10 w-full rounded-md border border-input bg-card px-3 font-mono text-sm text-foreground"
+              />
+            </label>
+            <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+              <PlanMetric label="Historical buy target" value={`${fmt(profile.targetBuyGp)} gp`} />
+              <PlanMetric
+                label="Historical sell target"
+                value={`${fmt(profile.targetSellGp)} gp`}
+              />
+              <PlanMetric label="Capital required" value={`${fmt(plan.capitalRequiredGp)} gp`} />
+              <PlanMetric
+                label="GE tax"
+                value={`${fmt(plan.totalGeTaxGp)} gp`}
+                note={`${fmt(plan.taxPerItemGp)} gp/item, rounded per item`}
+              />
+              <PlanMetric label="Est. net / item" value={`${fmt(plan.netProfitPerItemGp)} gp`} />
+              <PlanMetric label="Est. total net" value={`${fmt(plan.estimatedNetProfitGp)} gp`} />
+              <PlanMetric
+                label="Planned holding duration"
+                value={`${window.holdingHours} hours`}
+                note="Buy-window to sell-window interval; not completion time"
+              />
+              <PlanMetric
+                label="Observed buy-hour volume"
+                value={`${fmt(profile.averageBuyHourVolume)} items/hour`}
+                note="Historical volume, not guaranteed fills"
+              />
+              <PlanMetric label="Known 4h limit" value={`${entry.limit.toLocaleString()} items`} />
+            </dl>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Quantity is bounded by cash, the known 4h limit, and the historical buy-hour volume
+              estimate. Volume does not guarantee fills.
+            </p>
+          </div>
+
+          <div className="rounded border border-border/70 bg-background/50 p-3">
+            <h4 className="text-sm font-semibold">Current-price check</h4>
+            {currentNet == null ? (
+              <p role="status" className="mt-1 text-sm text-muted-foreground">
+                Unknown: one or both current quote prices are unavailable, so the historical plan
+                cannot be checked against today’s quotes.
+              </p>
+            ) : (
+              <p
+                role="status"
+                className={`mt-1 text-sm ${quotesMeetTargets && currentNet > 0 ? "text-up" : "text-gold"}`}
+              >
+                {quotesMeetTargets && currentNet > 0
+                  ? "Both current quote prices meet or improve on the historical targets."
+                  : "Current quotes do not meet both historical target prices."}{" "}
+                Current quote spread after GE tax: {fmt(currentNet)} gp/item.
+              </p>
+            )}
+            {quotesStale && (
+              <p className="mt-1 text-xs text-gold">
+                At least one quote timestamp is over one hour old; treat this quote check as stale.
+              </p>
+            )}
+            <p className="mt-1 text-xs text-muted-foreground">
+              Quote comparison is a snapshot, not evidence that offers will fill. Recent 5m volume:{" "}
+              {entry.recentVolume == null
+                ? "unknown"
+                : `${entry.recentVolume.toLocaleString()} items`}
+              . Latest trade: {formatTradeAge(entry.lastTradeTimestamp, nowMs)}. This does not
+              estimate completion time.
+            </p>
+          </div>
+
+          <div className="rounded border border-border/70 bg-background/50 p-3">
+            <h4 className="text-sm font-semibold">Historical validation (separate period)</h4>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {validationRange}. The schedule was selected only from the earlier training period (
+              {trainingRange}).
+            </p>
+            <p className="mt-2 text-sm">
+              {profile.positiveDays}/7 positive days · {profile.validationSamples} matched windows ·{" "}
+              {fmt(profile.validationMeanNetGp)} gp mean net per matched window after tax.
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Lower-quartile outcome {fmt(profile.validationLowerQuartileNetGp)} gp/item · worst
+              observed day {fmt(profile.worstValidationNetGp)} gp/item · matched-window count is
+              sample size, not a fill probability.
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Validation buy-hour volume met this chosen quantity in {validationVolumeCoverage}/
+              {knownValidationVolumes.length} observed hours; this is volume evidence, not fill
+              odds.
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Weekday: {calendarEvidenceLabel(entry.calendarEffects.weekday, "weekday")} · Month:{" "}
+              {calendarEvidenceLabel(entry.calendarEffects.month, "month")}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PlanMetric({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="min-w-0 rounded border border-border/60 p-2">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 break-words font-mono font-semibold">{value}</dd>
+      {note && <dd className="mt-1 text-[11px] text-muted-foreground">{note}</dd>}
+    </div>
   );
 }
 
