@@ -8,6 +8,7 @@ import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
 import { emptyFilters, matchesMembership, matchesRanges, rangeBound } from "@/lib/list-filters";
 import {
+  allocateUpcomingBankroll,
   analyzeUpcomingArbitrage,
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
@@ -267,6 +268,11 @@ function TimeArbitragePage() {
             dailyVolume: item.highVol + item.lowVol,
             limit: item.limit,
             analysis: entry.analysis,
+            recentVolume: item.recentVolume ?? null,
+            recentHigh: item.recentHigh ?? null,
+            recentLow: item.recentLow ?? null,
+            highTime: item.highTime,
+            lowTime: item.lowTime,
           },
         ];
       }),
@@ -288,6 +294,10 @@ function TimeArbitragePage() {
         ),
     );
   }, [rankedSuggestions, cashInvalid, filters]);
+  const bankrollPlan = useMemo(
+    () => (cash == null ? null : allocateUpcomingBankroll(visibleSuggestions, cash)),
+    [visibleSuggestions, cash],
+  );
   const series = useQuery({ ...historyQuery(selected?.id ?? 1), enabled: selected != null });
   const analysis = useMemo(
     () => (selected && series.data ? analyzeTimeArbitrage(series.data) : null),
@@ -338,12 +348,20 @@ function TimeArbitragePage() {
           </p>
         )}
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-          Only items with at least 5,000 observed trades/day, a 24h average price of at least 500
-          gp, and a known 4h limit are scanned. Training medians use avgLowPrice for the target buy
-          and avgHighPrice for the target sell, at least two UTC hours apart. Cycle quantity is
-          capped by both the 4h limit and average hourly volume at the buy hour. Net profit includes
-          the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M). Seven-day validation
-          requires at least 5 profitable days and positive total net.
+          Only items with at least 5,000 units of observed volume/day, a 24h average price of at
+          least 500 gp, and a known 4h limit are scanned. Training medians use avgLowPrice for the
+          target buy and avgHighPrice for the target sell, at least two UTC hours apart. Cycle
+          quantity is capped by both the 4h limit and average hourly volume at the buy hour. Net
+          profit includes the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M).
+          Seven-day validation requires at least 5 profitable days and positive total net.
+        </p>
+        <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+          Execution evidence shows recent five-minute trading activity, latest observed trade time,
+          and how often validation-hour volume matched the planned size; none is a fill probability.
+          Downside uses the worst and lower-quartile validation outcomes. Weekday signals need 84
+          training days plus 28 separate holdout days; month-of-year signals need a year for
+          training and a separate year for validation. Only matching directions in both periods
+          affect rank.
         </p>
         {cacheError && (
           <p role="status" className="mt-2 text-xs text-gold">
@@ -413,7 +431,7 @@ function TimeArbitragePage() {
             tabIndex={0}
             className="mt-4 overflow-x-auto rounded-md border border-border"
           >
-            <table className="w-full min-w-[980px] border-separate border-spacing-0 text-sm">
+            <table className="w-full min-w-[1440px] border-separate border-spacing-0 text-sm">
               <caption className="sr-only">Upcoming Time-Arbitrage Opportunities</caption>
               <thead className="sticky top-0 bg-muted/50 text-xs text-muted-foreground">
                 <tr>
@@ -426,6 +444,9 @@ function TimeArbitragePage() {
                     "ROI",
                     "Est. Cycle Profit",
                     "7d Win Rate",
+                    "Execution Evidence",
+                    "Downside (7d)",
+                    "Calendar Evidence",
                   ].map((heading) => (
                     <th key={heading} scope="col" className="px-3 py-3 text-left font-medium">
                       {heading}
@@ -478,7 +499,7 @@ function TimeArbitragePage() {
                         </div>
                         <span className="ml-9 text-[10px] text-muted-foreground">
                           {entry.members ? "Members" : "F2P"} · {entry.dailyVolume.toLocaleString()}{" "}
-                          trades/day
+                          items/day
                         </span>
                       </td>
                       <td className="px-3 py-3">
@@ -519,11 +540,92 @@ function TimeArbitragePage() {
                           {((entry.profile.positiveDays / 7) * 100).toFixed(0)}%
                         </span>
                       </td>
+                      <td className="px-3 py-3 text-xs">
+                        <span className="block">
+                          5m volume (items):{" "}
+                          {entry.recentVolume == null
+                            ? "unknown"
+                            : entry.recentVolume.toLocaleString()}
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          Last trade: {formatTradeAge(entry.lastTradeTimestamp, nowMs)}
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          Buy-hour volume met planned size: {entry.volumeCoverageDays}/
+                          {entry.volumeCoverageSamples || "?"} days
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          5m net spread: {fmt(entry.recentImmediateNetGp)} gp
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        <span className="block font-mono">
+                          P25 validation cycle:{" "}
+                          {fmt(
+                            entry.profile.validationLowerQuartileNetGp * entry.estimatedQuantity,
+                          )}{" "}
+                          gp
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          Worst day: {fmt(entry.profile.worstValidationNetGp)} gp/item
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          Avg losing day: {fmt(entry.profile.averageLosingDayNetGp)} gp/item
+                        </span>
+                        <span className="mt-1 block text-muted-foreground">
+                          Matched days: {entry.profile.validationSamples}/7
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        <span className="block">
+                          Weekday: {calendarEvidenceLabel(entry.calendarEffects.weekday, "weekday")}
+                        </span>
+                        <span className="mt-1 block">
+                          Month: {calendarEvidenceLabel(entry.calendarEffects.month, "month")}
+                        </span>
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {cash != null && bankrollPlan && (
+          <div
+            role="region"
+            aria-label="Illustrative bankroll allocation"
+            className="mt-4 rounded-md border border-border bg-background/50 p-4"
+          >
+            <h3 className="font-semibold">Illustrative bankroll plan</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Evenly splits the selected stack across up to four top-ranked visible opportunities.
+              Per-item quantity remains capped by the historical volume estimate and GE 4h limit.
+            </p>
+            {bankrollPlan.allocations.length > 0 ? (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {bankrollPlan.allocations.map((allocation) => (
+                  <div key={allocation.id} className="rounded border border-border/70 p-3 text-sm">
+                    <span className="font-medium">{allocation.name}</span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {allocation.quantity.toLocaleString()} items · {fmt(allocation.cashUsedGp)} gp
+                      reserved
+                    </span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      P25 historical net scenario: {fmt(allocation.conservativeNetGp)} gp
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-3 text-sm text-muted-foreground">
+                No visible opportunity fits within an equal share of this stack.
+              </p>
+            )}
+            <p className="mt-3 text-xs text-muted-foreground">
+              Unallocated: {fmt(bankrollPlan.unallocatedGp)} gp. This is a planning aid only; it
+              does not reserve offers or predict fills/earnings.
+            </p>
           </div>
         )}
         {upcomingScan.data && visibleSuggestions.length === 0 && (
@@ -814,6 +916,37 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
 
 function hourLabel(hour: number) {
   return `${String(hour).padStart(2, "0")}:00`;
+}
+
+function formatTradeAge(timestamp: number | null, nowMs: number | null) {
+  if (timestamp == null || nowMs == null) return "unknown";
+  const ageMinutes = Math.max(0, Math.floor((nowMs - timestamp * 1000) / 60_000));
+  if (ageMinutes < 60) return `${ageMinutes}m ago`;
+  const ageHours = Math.floor(ageMinutes / 60);
+  if (ageHours < 48) return `${ageHours}h ago`;
+  return `${Math.floor(ageHours / 24)}d ago`;
+}
+
+function calendarEvidenceLabel(
+  evidence: {
+    bucket: number;
+    status: string;
+    trainingSamples: number;
+    validationSamples: number;
+  } | null,
+  period: "weekday" | "month",
+) {
+  if (!evidence) return "unknown";
+  const bucketLabel =
+    period === "weekday"
+      ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][evidence.bucket]
+      : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][
+          evidence.bucket
+        ];
+  if (evidence.status === "supported-positive") return `${bucketLabel}: higher in both periods`;
+  if (evidence.status === "supported-negative") return `${bucketLabel}: lower in both periods`;
+  if (evidence.status === "unconfirmed") return `${bucketLabel}: not confirmed by holdout`;
+  return `${bucketLabel}: insufficient (${evidence.trainingSamples} train / ${evidence.validationSamples} holdout)`;
 }
 
 function formatLocalContext(context: LocalTimeContext) {

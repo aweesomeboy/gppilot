@@ -124,7 +124,25 @@ export type UpcomingProfile = {
   cycleProfitGp: number;
   validationNetProfitGp: number;
   positiveDays: number;
+  validationSamples: number;
+  validationLowerQuartileNetGp: number;
+  worstValidationNetGp: number;
+  averageLosingDayNetGp: number | null;
+  validationBuyHourVolumes: Array<number | null>;
+  calendar: {
+    weekday: CalendarBucketEvidence[];
+    month: CalendarBucketEvidence[];
+  };
   validationDays: 7;
+};
+
+export type CalendarBucketEvidence = {
+  bucket: number;
+  status: "insufficient" | "unconfirmed" | "supported-positive" | "supported-negative";
+  trainingSamples: number;
+  validationSamples: number;
+  trainingDeltaGp: number | null;
+  validationDeltaGp: number | null;
 };
 
 export type UpcomingAnalysis =
@@ -149,6 +167,23 @@ export type UpcomingSuggestion = {
   estimatedQuantity: number;
   cycleProfitGp: number;
   score: number;
+  volumeCoverageDays: number;
+  volumeCoverageSamples: number;
+  recentVolume: number | null;
+  lastTradeTimestamp: number | null;
+  recentImmediateNetGp: number | null;
+  calendarEffects: {
+    weekday: CalendarBucketEvidence | null;
+    month: CalendarBucketEvidence | null;
+  };
+};
+
+export type BankrollAllocation = {
+  id: number;
+  name: string;
+  quantity: number;
+  cashUsedGp: number;
+  conservativeNetGp: number;
 };
 
 type UpcomingMarketItem = {
@@ -230,7 +265,7 @@ export function analyzeUpcomingArbitrage(
       .filter((point) => point.timestamp >= validationStart)
       .map((point) => [point.timestamp, point]),
   );
-  let best: UpcomingProfile | null = null;
+  let best: Omit<UpcomingProfile, "calendar"> | null = null;
 
   for (let buyHourUtc = 0; buyHourUtc < DAY_HOURS; buyHourUtc++) {
     const buyMedian = medians[buyHourUtc]!.buy;
@@ -250,15 +285,23 @@ export function analyzeUpcomingArbitrage(
 
       let validationNetProfitGp = 0;
       let positiveDays = 0;
+      const validationNetPerItem: number[] = [];
+      const validationBuyHourVolumes: Array<number | null> = Array(7).fill(null);
       for (let day = 0; day < 7; day++) {
         const buyTimestamp =
           validationStart + day * DAY_HOURS * HOUR_SECONDS + buyHourUtc * HOUR_SECONDS;
         const buy = validationByTimestamp.get(buyTimestamp);
         const sell = validationByTimestamp.get(buyTimestamp + hoursAfterBuy * HOUR_SECONDS);
+        if (buy) {
+          const observedVolume = buy.highPriceVolume + buy.lowPriceVolume;
+          if (Number.isFinite(observedVolume) && observedVolume >= 0)
+            validationBuyHourVolumes[day] = Math.floor(observedVolume);
+        }
         if (!buy || !sell || !isPrice(buy.avgLowPrice) || !isPrice(sell.avgHighPrice)) continue;
         const dayNet = sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice);
         const volume = Math.floor(buy.highPriceVolume + buy.lowPriceVolume);
         const dayQuantity = Math.min(limit, Math.max(0, volume));
+        validationNetPerItem.push(dayNet);
         if (dayNet > 0 && dayQuantity > 0) positiveDays++;
         validationNetProfitGp += dayNet * dayQuantity;
       }
@@ -276,6 +319,11 @@ export function analyzeUpcomingArbitrage(
         cycleProfitGp: netProfitGp * cycleQuantity,
         validationNetProfitGp,
         positiveDays,
+        validationSamples: validationNetPerItem.length,
+        validationLowerQuartileNetGp: quantile(validationNetPerItem, 0.25),
+        worstValidationNetGp: Math.min(...validationNetPerItem),
+        averageLosingDayNetGp: averageNegative(validationNetPerItem),
+        validationBuyHourVolumes,
         validationDays: 7 as const,
       };
       if (
@@ -293,7 +341,13 @@ export function analyzeUpcomingArbitrage(
   }
 
   return best
-    ? { status: "ready", profile: best }
+    ? {
+        status: "ready",
+        profile: {
+          ...best,
+          calendar: analyzeCalendarEffects(history, best.buyHourUtc, best.sellHourUtc, nowMs),
+        },
+      }
     : { status: "excluded", reason: "no-profitable-validation" };
 }
 
@@ -321,6 +375,11 @@ export function rankUpcomingSuggestions(
     dailyVolume: number;
     limit: number | null;
     analysis: UpcomingAnalysis;
+    recentVolume?: number | null;
+    recentHigh?: number | null;
+    recentLow?: number | null;
+    highTime?: number | null;
+    lowTime?: number | null;
   }>,
   nowMs: number,
   cash: number | null,
@@ -333,9 +392,56 @@ export function rankUpcomingSuggestions(
     const estimatedQuantity = Math.max(0, Math.min(profile.cycleQuantity, affordable));
     if (!estimatedQuantity) return [];
     const timing = upcomingTimingSignal(profile.buyHourUtc, profile.sellHourUtc, nowMs);
+    const buyTimestamp =
+      Math.floor(nowMs / (HOUR_SECONDS * 1000)) * HOUR_SECONDS +
+      timing.hoursUntilBuy * HOUR_SECONDS;
+    const buyDate = new Date(buyTimestamp * 1000);
+    const weekday = profile.calendar.weekday[buyDate.getUTCDay()] ?? null;
+    const month = profile.calendar.month[buyDate.getUTCMonth()] ?? null;
+    const observedVolumes = profile.validationBuyHourVolumes.filter(
+      (volume): volume is number => volume != null && Number.isFinite(volume),
+    );
+    const volumeCoverageDays = observedVolumes.filter(
+      (volume) => volume >= estimatedQuantity,
+    ).length;
+    const lastTradeTimestamp = [item.highTime, item.lowTime].reduce<number | null>(
+      (latest, timestamp) =>
+        timestamp != null &&
+        Number.isFinite(timestamp) &&
+        timestamp > 0 &&
+        timestamp * 1000 <= nowMs &&
+        (latest == null || timestamp > latest)
+          ? timestamp
+          : latest,
+      null,
+    );
+    const recentImmediateNetGp =
+      item.recentHigh != null &&
+      item.recentLow != null &&
+      isPrice(item.recentHigh) &&
+      isPrice(item.recentLow)
+        ? item.recentHigh - geTax(item.recentHigh) - item.recentLow
+        : null;
+    const recentVolume =
+      item.recentVolume != null && Number.isFinite(item.recentVolume) && item.recentVolume >= 0
+        ? item.recentVolume
+        : null;
     const winRate = profile.positiveDays / profile.validationDays;
     const roiScore = Math.min(1, Math.max(0, profile.roiPercent / 100));
     const profitScore = Math.min(1, Math.log10(profile.netProfitGp * estimatedQuantity + 1) / 9);
+    const baseScore = winRate * 0.6 + roiScore * 0.2 + profitScore * 0.2;
+    const historyLiquidityAdjustment =
+      observedVolumes.length > 0 ? (volumeCoverageDays / observedVolumes.length - 0.5) * 0.1 : 0;
+    const recentLiquidityAdjustment =
+      recentVolume == null
+        ? 0
+        : (Math.min(1, Math.max(0, recentVolume / estimatedQuantity)) - 0.5) * 0.05;
+    const lowerQuartileReturn = profile.validationLowerQuartileNetGp / profile.targetBuyGp;
+    const worstLossReturn = Math.max(0, -profile.worstValidationNetGp / profile.targetBuyGp);
+    const riskAdjustment =
+      Math.max(-0.1, Math.min(0.05, lowerQuartileReturn * 0.05)) -
+      Math.min(0.15, worstLossReturn * 0.05);
+    const calendarAdjustment = calendarDirection(weekday) * 0.05 + calendarDirection(month) * 0.05;
     return [
       {
         ...item,
@@ -346,7 +452,23 @@ export function rankUpcomingSuggestions(
         signalLabel: timing.label,
         estimatedQuantity,
         cycleProfitGp: profile.netProfitGp * estimatedQuantity,
-        score: winRate * 0.6 + roiScore * 0.2 + profitScore * 0.2,
+        score: Math.min(
+          1,
+          Math.max(
+            0,
+            baseScore +
+              historyLiquidityAdjustment +
+              recentLiquidityAdjustment +
+              riskAdjustment +
+              calendarAdjustment,
+          ),
+        ),
+        volumeCoverageDays,
+        volumeCoverageSamples: observedVolumes.length,
+        recentVolume,
+        lastTradeTimestamp,
+        recentImmediateNetGp,
+        calendarEffects: { weekday, month },
       },
     ];
   });
@@ -363,6 +485,45 @@ export function rankUpcomingSuggestions(
       a.id - b.id
     );
   });
+}
+
+export function allocateUpcomingBankroll(
+  suggestions: UpcomingSuggestion[],
+  cash: number,
+  maxPositions = 4,
+) {
+  if (!Number.isFinite(cash) || cash < 0 || !Number.isInteger(maxPositions) || maxPositions < 1)
+    return {
+      allocations: [] as BankrollAllocation[],
+      unallocatedGp: Number.isFinite(cash) ? Math.max(0, Math.floor(cash)) : 0,
+    };
+
+  const candidates = suggestions
+    .filter((entry) => entry.profile.targetBuyGp > 0 && entry.profile.cycleQuantity > 0)
+    .slice(0, maxPositions);
+  if (candidates.length === 0)
+    return { allocations: [] as BankrollAllocation[], unallocatedGp: Math.floor(cash) };
+
+  const budgetPerPosition = Math.floor(cash / candidates.length);
+  let unallocatedGp = Math.floor(cash);
+  const allocations: BankrollAllocation[] = [];
+  for (const candidate of candidates) {
+    const quantity = Math.min(
+      candidate.profile.cycleQuantity,
+      Math.floor(budgetPerPosition / candidate.profile.targetBuyGp),
+    );
+    if (quantity < 1) continue;
+    const cashUsedGp = quantity * candidate.profile.targetBuyGp;
+    unallocatedGp -= cashUsedGp;
+    allocations.push({
+      id: candidate.id,
+      name: candidate.name,
+      quantity,
+      cashUsedGp,
+      conservativeNetGp: candidate.profile.validationLowerQuartileNetGp * quantity,
+    });
+  }
+  return { allocations, unallocatedGp };
 }
 
 export function rankTimeArbitrageItems(
@@ -510,6 +671,145 @@ function median(values: number[]) {
   return sorted.length % 2 === 0 && lower != null && upper != null
     ? (lower + upper) / 2
     : (upper ?? 0);
+}
+
+function quantile(values: number[], fraction: number) {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 0) return 0;
+  return sorted[Math.floor((sorted.length - 1) * fraction)] ?? 0;
+}
+
+function averageNegative(values: number[]) {
+  const losses = values.filter((value) => value < 0);
+  return losses.length > 0
+    ? losses.reduce((total, value) => total + value, 0) / losses.length
+    : null;
+}
+
+type CalendarPairObservation = { dayStart: number; weekday: number; month: number; netGp: number };
+
+function analyzeCalendarEffects(
+  history: HourlyMarketPoint[],
+  buyHourUtc: number,
+  sellHourUtc: number,
+  nowMs: number,
+) {
+  const byTimestamp = new Map(history.map((point) => [point.timestamp, point]));
+  const hoursAfterBuy = (sellHourUtc - buyHourUtc + DAY_HOURS) % DAY_HOURS;
+  const observations: CalendarPairObservation[] = [];
+  for (const buy of history) {
+    if (utcHour(buy.timestamp) !== buyHourUtc || !isPrice(buy.avgLowPrice)) continue;
+    const sell = byTimestamp.get(buy.timestamp + hoursAfterBuy * HOUR_SECONDS);
+    if (!sell || !isPrice(sell.avgHighPrice)) continue;
+    const dayStart =
+      Math.floor(buy.timestamp / (DAY_HOURS * HOUR_SECONDS)) * DAY_HOURS * HOUR_SECONDS;
+    const date = new Date(dayStart * 1000);
+    observations.push({
+      dayStart,
+      weekday: date.getUTCDay(),
+      month: date.getUTCMonth(),
+      netGp: sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice),
+    });
+  }
+
+  const todayStart =
+    Math.floor(nowMs / (DAY_HOURS * HOUR_SECONDS * 1000)) * DAY_HOURS * HOUR_SECONDS;
+  const weekdayValidationStart = todayStart - 28 * DAY_HOURS * HOUR_SECONDS;
+  const weekdayTrainingStart = weekdayValidationStart - 84 * DAY_HOURS * HOUR_SECONDS;
+  const weekday = evaluateCalendarBuckets(
+    observations,
+    7,
+    (observation) => observation.weekday,
+    weekdayTrainingStart,
+    weekdayValidationStart,
+    todayStart,
+    8,
+    3,
+  );
+
+  const yearSeconds = 365 * DAY_HOURS * HOUR_SECONDS;
+  const monthValidationStart = todayStart - yearSeconds;
+  const monthTrainingStart = monthValidationStart - yearSeconds;
+  const month = evaluateCalendarBuckets(
+    observations,
+    12,
+    (observation) => observation.month,
+    monthTrainingStart,
+    monthValidationStart,
+    todayStart,
+    8,
+    8,
+  );
+
+  return { weekday, month };
+}
+
+function evaluateCalendarBuckets(
+  observations: CalendarPairObservation[],
+  bucketCount: number,
+  getBucket: (observation: CalendarPairObservation) => number,
+  trainingStart: number,
+  validationStart: number,
+  validationEnd: number,
+  minTrainingSamples: number,
+  minValidationSamples: number,
+): CalendarBucketEvidence[] {
+  const trainingByBucket = Array.from({ length: bucketCount }, () => [] as number[]);
+  const validationByBucket = Array.from({ length: bucketCount }, () => [] as number[]);
+  const allTraining: number[] = [];
+  const allValidation: number[] = [];
+  for (const observation of observations) {
+    if (observation.dayStart >= trainingStart && observation.dayStart < validationStart) {
+      allTraining.push(observation.netGp);
+      trainingByBucket[getBucket(observation)]!.push(observation.netGp);
+    } else if (observation.dayStart >= validationStart && observation.dayStart < validationEnd) {
+      allValidation.push(observation.netGp);
+      validationByBucket[getBucket(observation)]!.push(observation.netGp);
+    }
+  }
+
+  return trainingByBucket.map((trainingValues, bucket) => {
+    const validationValues = validationByBucket[bucket]!;
+    if (
+      trainingValues.length < minTrainingSamples ||
+      validationValues.length < minValidationSamples ||
+      allTraining.length < minTrainingSamples ||
+      allValidation.length < minValidationSamples
+    ) {
+      return {
+        bucket,
+        status: "insufficient" as const,
+        trainingSamples: trainingValues.length,
+        validationSamples: validationValues.length,
+        trainingDeltaGp: null,
+        validationDeltaGp: null,
+      };
+    }
+    const trainingDeltaGp = median(trainingValues) - median(allTraining);
+    const validationDeltaGp = median(validationValues) - median(allValidation);
+    const status =
+      trainingDeltaGp > 0 && validationDeltaGp > 0
+        ? "supported-positive"
+        : trainingDeltaGp < 0 && validationDeltaGp < 0
+          ? "supported-negative"
+          : "unconfirmed";
+    return {
+      bucket,
+      status,
+      trainingSamples: trainingValues.length,
+      validationSamples: validationValues.length,
+      trainingDeltaGp,
+      validationDeltaGp,
+    };
+  });
+}
+
+function calendarDirection(evidence: CalendarBucketEvidence | null) {
+  return evidence?.status === "supported-positive"
+    ? 1
+    : evidence?.status === "supported-negative"
+      ? -1
+      : 0;
 }
 
 function hourlyAverages(points: HourlyMarketPoint[]) {

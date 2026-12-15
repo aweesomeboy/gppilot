@@ -21,6 +21,29 @@ const ready = {
     cycleProfitGp: 1_940,
     validationNetProfitGp: 10_000,
     positiveDays: 6,
+    validationSamples: 7,
+    validationLowerQuartileNetGp: 194,
+    worstValidationNetGp: 194,
+    averageLosingDayNetGp: null,
+    validationBuyHourVolumes: Array(7).fill(20),
+    calendar: {
+      weekday: Array.from({ length: 7 }, (_, bucket) => ({
+        bucket,
+        status: "insufficient" as const,
+        trainingSamples: 0,
+        validationSamples: 0,
+        trainingDeltaGp: null,
+        validationDeltaGp: null,
+      })),
+      month: Array.from({ length: 12 }, (_, bucket) => ({
+        bucket,
+        status: "insufficient" as const,
+        trainingSamples: 0,
+        validationSamples: 0,
+        trainingDeltaGp: null,
+        validationDeltaGp: null,
+      })),
+    },
     validationDays: 7 as const,
   },
 };
@@ -30,7 +53,7 @@ describe("upcoming profile cache", () => {
     const now = 1_000_000;
     const cache: UpcomingProfileCache = { valid: createCachedUpcomingProfile(ready, now) };
     const raw = JSON.stringify({
-      version: 1,
+      version: 2,
       entries: {
         ...cache,
         expired: { expiresAt: now, analysis: ready },
@@ -47,7 +70,7 @@ describe("upcoming profile cache", () => {
   });
 
   it("rejects unknown cache versions and invalid JSON without throwing", () => {
-    expect(parseUpcomingProfileCache('{"version":2,"entries":{}}')).toEqual({});
+    expect(parseUpcomingProfileCache('{"version":1,"entries":{}}')).toEqual({});
     expect(parseUpcomingProfileCache("{")).toEqual({});
     expect(parseUpcomingProfileCache(null)).toEqual({});
   });
