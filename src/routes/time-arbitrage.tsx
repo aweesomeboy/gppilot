@@ -5,17 +5,21 @@ import { Clock3, Search, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ListFilters, type FilterField, type FilterPreset } from "@/components/ListFilters";
 import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
-import { getTimeseries } from "@/lib/osrs.functions";
+import { getTimeseries, getTimeseriesBatch, type TimeseriesBatchEntry } from "@/lib/osrs.functions";
+import { TIMESERIES_BATCH_CONCURRENCY, TIMESERIES_BATCH_SIZE } from "@/lib/time-series-batch";
 import { emptyFilters, matchesMembership, matchesRanges, rangeBound } from "@/lib/list-filters";
 import {
   allocateUpcomingBankroll,
   analyzeUpcomingArbitrage,
   analyzeTimeArbitrage,
+  formatLocalArbitrageTime,
+  formatLocalTimeContext,
   formatTimeArbitrageRange,
+  formatUpcomingTimingLabel,
   getLocalTimeContext,
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
-  type LocalTimeContext,
+  upcomingUtcHourTimestamp,
   type UpcomingAnalysis,
   type TimeArbitrageAnalysis,
 } from "@/lib/time-arbitrage";
@@ -29,7 +33,6 @@ import {
 } from "@/lib/time-arbitrage-cache";
 import type { MarketItem } from "@/lib/osrs.functions";
 
-const HISTORY_CONCURRENCY = 2;
 const UPCOMING_FILTER_FIELDS: FilterField[] = [
   { key: "cash", label: "Cash Stack", unit: "gp" },
   { key: "winRate", label: "Min Win Rate", unit: "/7" },
@@ -93,6 +96,14 @@ type UpcomingScanProgress = {
   entries: UpcomingScanEntry[];
 };
 
+const historyBatchQuery = (ids: number[]) =>
+  queryOptions({
+    queryKey: ["time-arbitrage-batch", ids],
+    queryFn: () => getTimeseriesBatch({ data: { ids, step: "1h" } }),
+    staleTime: 0,
+    retry: false,
+  });
+
 async function loadUpcomingProfiles(
   items: Array<Pick<MarketItem, "id" | "limit">>,
   queryClient: ReturnType<typeof useQueryClient>,
@@ -109,30 +120,45 @@ async function loadUpcomingProfiles(
       results[index] = { id: item.id, analysis: cached.analysis };
     else pendingIndices.push(index);
   });
-  let nextIndex = 0;
-  const workers = Array.from(
-    { length: Math.min(HISTORY_CONCURRENCY, pendingIndices.length) },
-    async () => {
-      while (nextIndex < pendingIndices.length) {
-        const index = pendingIndices[nextIndex++]!;
+  for (let start = 0; start < pendingIndices.length; start += TIMESERIES_BATCH_SIZE) {
+    const batchIndices = pendingIndices.slice(start, start + TIMESERIES_BATCH_SIZE);
+    const batchItems = batchIndices.map((index) => items[index]!);
+    try {
+      const batch = await queryClient.fetchQuery(
+        historyBatchQuery(batchItems.map((item) => item.id)),
+      );
+      const resultsById = new Map<number, TimeseriesBatchEntry>(
+        batch.map((entry) => [entry.id, entry]),
+      );
+      for (const index of batchIndices) {
         const item = items[index]!;
-        try {
-          const points = await queryClient.fetchQuery(historyQuery(item.id));
-          const analysis = analyzeUpcomingArbitrage(points, item.limit, nowMs);
-          results[index] = { id: item.id, analysis };
-          cacheUpdates[String(item.id)] = createCachedUpcomingProfile(analysis, nowMs);
-          onEntry?.(results[index]!);
-        } catch (error) {
+        const response = resultsById.get(item.id);
+        if (!response || "error" in response) {
           results[index] = {
             id: item.id,
-            error: error instanceof Error ? error.message : "Price history request failed",
+            error: response?.error ?? "No hourly history returned for this item",
           };
           onEntry?.(results[index]!);
+          continue;
         }
+        queryClient.setQueryData(historyQuery(item.id).queryKey, response.points);
+        const analysis = analyzeUpcomingArbitrage(response.points, item.limit, nowMs);
+        const cachedProfile = createCachedUpcomingProfile(analysis, nowMs);
+        results[index] = { id: item.id, analysis };
+        cacheUpdates[String(item.id)] = cachedProfile;
+        onEntry?.(results[index]!);
       }
-    },
-  );
-  await Promise.all(workers);
+    } catch (error) {
+      for (const index of batchIndices) {
+        const item = items[index]!;
+        results[index] = {
+          id: item.id,
+          error: error instanceof Error ? error.message : "Price history request failed",
+        };
+        onEntry?.(results[index]!);
+      }
+    }
+  }
   return { entries: results, cacheUpdates };
 }
 
@@ -178,7 +204,8 @@ function TimeArbitragePage() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<MarketItem | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
-  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [timeZone, setTimeZone] = useState("UTC");
+  const [locale, setLocale] = useState("en-GB");
   const [profileCache, setProfileCache] = useState<UpcomingProfileCache>({});
   const [profileCacheReady, setProfileCacheReady] = useState(false);
   const [cacheError, setCacheError] = useState("");
@@ -197,6 +224,12 @@ function TimeArbitragePage() {
     updateTime();
     const interval = window.setInterval(updateTime, 60_000);
     return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const resolved = Intl.DateTimeFormat().resolvedOptions();
+    setTimeZone(resolved.timeZone || "UTC");
+    setLocale(resolved.locale || "en-GB");
   }, []);
 
   useEffect(() => {
@@ -235,8 +268,11 @@ function TimeArbitragePage() {
     if (term.length < 2) return [];
     return data.items.filter((item) => item.name.toLowerCase().includes(term)).slice(0, 8);
   }, [data.items, query]);
-  const candidates = useMemo(() => prefilterUpcomingCandidates(data.items), [data.items]);
-  const candidateIds = useMemo(() => candidates.map((item) => item.id), [candidates]);
+  const [candidates] = useState(() => prefilterUpcomingCandidates(data.items));
+  const candidateIds = useMemo(
+    () => candidates.map((item) => item.id).sort((a, b) => a - b),
+    [candidates],
+  );
   const scanProgressKey = JSON.stringify(candidateIds);
   const cachedPreview = useMemo<UpcomingScanResult>(
     () => ({
@@ -253,15 +289,15 @@ function TimeArbitragePage() {
   const upcomingScan = useQuery({
     queryKey: ["time-arbitrage-upcoming", candidateIds],
     queryFn: () =>
-      loadUpcomingProfiles(candidates, queryClient, nowMs ?? Date.now(), profileCache, (entry) =>
+      loadUpcomingProfiles(candidates, queryClient, nowMs ?? Date.now(), profileCache, (entry) => {
         setScanProgress((current) => {
           const entries =
             current?.key === scanProgressKey
               ? current.entries.filter((existing) => existing.id !== entry.id)
               : [];
           return { key: scanProgressKey, entries: [...entries, entry] };
-        }),
-      ),
+        });
+      }),
     enabled: profileCacheReady && localContext != null && candidates.length > 0,
     staleTime: TIME_ARBITRAGE_CACHE_TTL,
     ...(profileCacheReady ? { placeholderData: cachedPreview } : {}),
@@ -324,6 +360,38 @@ function TimeArbitragePage() {
         ),
     );
   }, [rankedSuggestions, cashInvalid, filters]);
+  const scanSummary = useMemo(() => {
+    const counts = {
+      validated: scanEntries.filter((entry) => entry.analysis?.status === "ready").length,
+      insufficientHistory: scanEntries.filter(
+        (entry) =>
+          entry.analysis?.status === "excluded" && entry.analysis.reason === "insufficient-history",
+      ).length,
+      failedValidation: scanEntries.filter(
+        (entry) =>
+          entry.analysis?.status === "excluded" &&
+          entry.analysis.reason === "no-profitable-validation",
+      ).length,
+      stale: scanEntries.filter(
+        (entry) =>
+          entry.analysis?.status === "excluded" && entry.analysis.reason === "stale-history",
+      ).length,
+      unavailable: scanEntries.filter(
+        (entry) =>
+          entry.error != null ||
+          (entry.analysis?.status === "excluded" && entry.analysis.reason === "no-hourly-pattern"),
+      ).length,
+    };
+    return { ...counts, completed: scanEntries.length };
+  }, [scanEntries]);
+  const cachedCandidateCount = candidates.filter((item) => {
+    const cached = profileCache[String(item.id)];
+    return cached != null && cached.expiresAt > (nowMs ?? Date.now());
+  }).length;
+  const progressPercent =
+    candidates.length === 0
+      ? 0
+      : Math.min(100, Math.round((scanSummary.completed / candidates.length) * 100));
   const bankrollPlan = useMemo(
     () => (cash == null ? null : allocateUpcomingBankroll(visibleSuggestions, cash)),
     [visibleSuggestions, cash],
@@ -346,8 +414,8 @@ function TimeArbitragePage() {
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
           Find items whose historically measured buy window is approaching. Suggestions use median
-          hourly prices from days 8–30, then validate the unchanged schedule against seven recent
-          UTC days before showing it.
+          hourly prices from available history older than seven days, then validate the unchanged
+          schedule against the seven most recent complete UTC days before showing it.
         </p>
       </header>
 
@@ -364,13 +432,14 @@ function TimeArbitragePage() {
           </div>
           {nowMs != null && (
             <span className="text-xs text-muted-foreground">
-              Current time: {new Date(nowMs).toISOString().slice(11, 16)} UTC
+              Local time: {formatLocalArbitrageTime(nowMs, timeZone, locale, true)} ({timeZone})
             </span>
           )}
         </div>
         {localContext ? (
           <p role="status" className="mt-2 text-sm text-muted-foreground">
-            Your local context: {formatLocalContext(localContext)} ({localContext.timeZone}).
+            Your local context: {formatLocalTimeContext(localContext, locale)} (
+            {localContext.timeZone}).
           </p>
         ) : (
           <p role="status" className="mt-2 text-sm text-muted-foreground">
@@ -384,6 +453,12 @@ function TimeArbitragePage() {
           quantity is capped by both the 4h limit and average hourly volume at the buy hour. Net
           profit includes the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M).
           Seven-day validation requires at least 5 profitable days and positive total net.
+        </p>
+        <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+          The sampled Wiki 1h endpoint returned up to 365 hourly observations (about 15 days).
+          Reserving the latest seven days for validation can leave only about eight days for
+          training; each UTC-hour median also requires at least eight observations. Sparse history
+          is reported as insufficient data, not as evidence of a loss or a profitable pattern.
         </p>
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
           Execution evidence shows recent five-minute trading activity, latest observed trade time,
@@ -415,8 +490,9 @@ function TimeArbitragePage() {
 
         <p className="mt-3 text-xs text-muted-foreground">
           {candidates.length.toLocaleString()} eligible items ·{" "}
-          {Object.keys(profileCache).length.toLocaleString()} hourly profiles cached for up to 1h ·
-          at most {HISTORY_CONCURRENCY} history requests at once
+          {cachedCandidateCount.toLocaleString()} cached analyses (1h TTL) · history requests are
+          sent in batches of {TIMESERIES_BATCH_SIZE} with at most {TIMESERIES_BATCH_CONCURRENCY}{" "}
+          Wiki calls in parallel
         </p>
         {localContext && candidates.length === 0 && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
@@ -424,10 +500,27 @@ function TimeArbitragePage() {
           </p>
         )}
         {upcomingScan.isFetching && (
-          <p role="status" className="mt-4 text-sm text-muted-foreground">
-            Analyzing eligible hourly histories ({scanEntries.length} of {candidates.length}{" "}
-            available); matching results appear as each history finishes.
-          </p>
+          <div role="status" className="mt-4 space-y-2 text-sm text-muted-foreground">
+            <p>
+              {scanSummary.completed} of {candidates.length} histories checked
+              {visibleSuggestions.length === 0
+                ? "; no checked items currently match these filters."
+                : `; ${visibleSuggestions.length} currently match these filters.`}
+            </p>
+            <div
+              role="progressbar"
+              aria-label="Hourly history scan progress"
+              aria-valuemin={0}
+              aria-valuemax={candidates.length}
+              aria-valuenow={scanSummary.completed}
+              className="h-2 overflow-hidden rounded bg-muted"
+            >
+              <div
+                className="h-full bg-gold transition-[width]"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
         )}
         {upcomingScan.isError && (
           <div
@@ -445,10 +538,18 @@ function TimeArbitragePage() {
             </Button>
           </div>
         )}
-        {scanEntries.some((entry) => entry.error) && (
+        {scanSummary.unavailable > 0 && (
           <p role="status" className="mt-3 text-xs text-muted-foreground">
-            History unavailable for {scanEntries.filter((entry) => entry.error).length} item(s);
-            other results remain available. Click Retry to rescan.
+            Hourly history was unavailable for {scanSummary.unavailable} item(s); those requests
+            remain uncached.{" "}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto p-0 text-gold underline"
+              onClick={() => upcomingScan.refetch()}
+            >
+              Retry unavailable histories
+            </Button>
           </p>
         )}
         {scanEntries.length > 0 && visibleSuggestions.length > 0 && (
@@ -491,6 +592,16 @@ function TimeArbitragePage() {
                         : entry.signal === "sell-window"
                           ? "bg-down/15 text-down"
                           : "bg-muted text-muted-foreground";
+                  const buyAt = upcomingUtcHourTimestamp(
+                    entry.profile.buyHourUtc,
+                    nowMs ?? Date.now(),
+                  );
+                  const sellAt =
+                    buyAt +
+                    ((entry.profile.sellHourUtc - entry.profile.buyHourUtc + 24) % 24) *
+                      60 *
+                      60 *
+                      1000;
                   return (
                     <tr
                       key={entry.id}
@@ -533,11 +644,17 @@ function TimeArbitragePage() {
                         <span
                           className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${timingClass}`}
                         >
-                          {entry.signalLabel}
+                          {formatUpcomingTimingLabel(
+                            entry.profile.buyHourUtc,
+                            entry.profile.sellHourUtc,
+                            nowMs ?? Date.now(),
+                            timeZone,
+                            locale,
+                          )}
                         </span>
                         <span className="mt-1 block whitespace-nowrap text-xs text-muted-foreground">
-                          Buy {hourLabel(entry.profile.buyHourUtc)} · Sell{" "}
-                          {hourLabel(entry.profile.sellHourUtc)} UTC
+                          Buy {formatLocalArbitrageTime(buyAt, timeZone, locale)} · Sell{" "}
+                          {formatLocalArbitrageTime(sellAt, timeZone, locale)} ({timeZone})
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono">
@@ -546,7 +663,7 @@ function TimeArbitragePage() {
                       <td className="whitespace-nowrap px-3 py-3 font-mono">
                         {fmt(entry.profile.targetSellGp)} gp
                         <span className="mt-1 block text-xs text-muted-foreground">
-                          Exit {hourLabel(entry.profile.sellHourUtc)} UTC
+                          Exit {formatLocalArbitrageTime(sellAt, timeZone, locale)} ({timeZone})
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-up">
@@ -657,7 +774,9 @@ function TimeArbitragePage() {
         )}
         {!upcomingScan.isFetching && upcomingScan.data && visibleSuggestions.length === 0 && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
-            No validated suggestions match these cash, membership, win-rate, and timing filters.
+            {scanSummary.validated > 0
+              ? `${scanSummary.validated} item(s) passed statistical validation, but none match the current cash, membership, win-rate, and timing filters. Try the All 24h timing preset to explore validated windows outside the next few hours.`
+              : `No items passed statistical validation in this scan. ${scanSummary.insufficientHistory} had insufficient hourly history, ${scanSummary.failedValidation} failed the 5-of-7 profitable-day and positive-net test, ${scanSummary.stale} had stale history, and ${scanSummary.unavailable} histories were unavailable. Missing history is not treated as an unprofitable signal.`}
           </p>
         )}
         <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
@@ -751,7 +870,15 @@ function TimeArbitragePage() {
           </Button>
         </div>
       )}
-      {selected && analysis && <AnalysisPanel item={selected} analysis={analysis} />}
+      {selected && analysis && (
+        <AnalysisPanel
+          item={selected}
+          analysis={analysis}
+          nowMs={nowMs ?? Date.now()}
+          timeZone={timeZone}
+          locale={locale}
+        />
+      )}
     </main>
   );
 }
@@ -759,9 +886,15 @@ function TimeArbitragePage() {
 function AnalysisPanel({
   item,
   analysis,
+  nowMs,
+  timeZone,
+  locale,
 }: {
   item: MarketItem;
   analysis: NonNullable<ReturnType<typeof analyzeTimeArbitrage>>;
+  nowMs: number;
+  timeZone: string;
+  locale: string;
 }) {
   if (analysis.status === "insufficient-history") {
     return (
@@ -777,8 +910,18 @@ function AnalysisPanel({
     );
   }
 
-  const dates = formatTimeArbitrageRange(analysis.trainingStart, analysis.testStart);
-  const testDates = formatTimeArbitrageRange(analysis.testStart, analysis.testEnd);
+  const dates = formatTimeArbitrageRange(
+    analysis.trainingStart,
+    analysis.testStart,
+    timeZone,
+    locale,
+  );
+  const testDates = formatTimeArbitrageRange(
+    analysis.testStart,
+    analysis.testEnd,
+    timeZone,
+    locale,
+  );
 
   if (analysis.status === "insufficient-training-pairs") {
     return (
@@ -793,12 +936,18 @@ function AnalysisPanel({
   }
 
   if (analysis.status === "no-positive-pattern") {
+    const schedule = formatLocalSchedulePair(
+      analysis.bestTraining.buyHourUtc,
+      analysis.bestTraining.sellHourUtc,
+      nowMs,
+      timeZone,
+      locale,
+    );
     return (
       <div role="status" className="rounded-lg border border-border bg-card p-5">
         <h2 className="font-semibold">No positive training pattern found</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          The strongest supported pair was {hourLabel(analysis.bestTraining.buyHourUtc)} to{" "}
-          {hourLabel(analysis.bestTraining.sellHourUtc)}; it averaged{" "}
+          The strongest supported pair was {schedule.buy} to {schedule.sell}; it averaged{" "}
           {fmt(analysis.bestTraining.training.meanNetGp)} gp per matched window after tax in the
           training period. No pair was sent forward for evaluation.
         </p>
@@ -808,39 +957,52 @@ function AnalysisPanel({
 
   const { candidate } = analysis;
   if (analysis.status === "insufficient-test-pairs") {
+    const schedule = formatLocalSchedulePair(
+      candidate.buyHourUtc,
+      candidate.sellHourUtc,
+      nowMs,
+      timeZone,
+      locale,
+    );
     return (
       <div role="status" className="rounded-lg border border-gold/30 bg-gold/5 p-5">
         <h2 className="font-semibold">Too few later matches to evaluate</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          The training period selected {hourLabel(candidate.buyHourUtc)} to{" "}
-          {hourLabel(candidate.sellHourUtc)}, but the later period contains only{" "}
-          {analysis.testSamples} matching windows; at least three are required. No holdout average
-          is reported.
+          The training period selected {schedule.buy} to {schedule.sell}, but the later period
+          contains only {analysis.testSamples} matching windows; at least three are required. No
+          holdout average is reported.
         </p>
       </div>
     );
   }
 
+  const schedule = formatLocalSchedulePair(
+    candidate.buyHourUtc,
+    candidate.sellHourUtc,
+    nowMs,
+    timeZone,
+    locale,
+  );
   return (
     <div className="space-y-5">
       <section className="rounded-lg border border-border bg-card p-4 sm:p-5">
         <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <TrendingUp className="h-4 w-4 text-gold" />
-          Historical UTC schedule
+          Historical schedule (local times)
         </div>
         <p className="mb-4 text-xs text-muted-foreground">
-          Repeat daily: buy at {hourLabel(candidate.buyHourUtc)} and sell at{" "}
-          {hourLabel(candidate.sellHourUtc)} UTC. The schedule was fixed before its holdout test.
+          The selected daily UTC schedule is displayed here in {timeZone}: buy at {schedule.buy} and
+          sell at {schedule.sell}. Local clock times can shift with daylight saving.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Metric
-            label="Buy hour (UTC)"
-            value={hourLabel(candidate.buyHourUtc)}
+            label={`Buy time (${timeZone})`}
+            value={schedule.buy}
             note={`Mean hourly buy price ${fmt(candidate.training.meanBuyGp)} gp`}
           />
           <Metric
-            label="Sell hour (UTC)"
-            value={hourLabel(candidate.sellHourUtc)}
+            label={`Sell time (${timeZone})`}
+            value={schedule.sell}
             note={`Mean hourly sell price ${fmt(candidate.training.meanSellGp)} gp`}
           />
           <Metric
@@ -868,7 +1030,11 @@ function AnalysisPanel({
             value={`${fmt(analysis.test.medianNetGp)} gp`}
             note="Per matched trade after GE tax"
           />
-          <Metric label="Out-of-sample period" value={testDates} note="Hourly observations; UTC" />
+          <Metric
+            label="Out-of-sample period"
+            value={testDates}
+            note={`UTC observations; displayed in ${timeZone}`}
+          />
         </div>
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
           Calibration: {dates}. The pair maximizes average after-tax net gp across matched
@@ -881,13 +1047,15 @@ function AnalysisPanel({
         <h2 className="mb-1 font-semibold">Training-period prices by UTC hour</h2>
         <p className="mb-3 text-xs text-muted-foreground">
           Mean hourly buy and sell prices, computed only from the calibration period. Empty values
-          mean no quoted observation.
+          mean no quoted observation. UTC buckets remain the analysis basis; local equivalents
+          reflect today’s offset and can differ across daylight-saving changes.
         </p>
         <div className="max-h-[28rem] overflow-auto rounded-md border border-border">
           <table className="w-full min-w-[440px] text-sm">
             <thead className="sticky top-0 bg-card text-xs text-muted-foreground">
               <tr>
-                <th className="p-2 text-left font-medium">Hour UTC</th>
+                <th className="p-2 text-left font-medium">UTC bucket</th>
+                <th className="p-2 text-left font-medium">Local equivalent today</th>
                 <th className="p-2 text-right font-medium">Mean buy price</th>
                 <th className="p-2 text-right font-medium">Buy obs.</th>
                 <th className="p-2 text-right font-medium">Mean sell price</th>
@@ -905,6 +1073,9 @@ function AnalysisPanel({
                   }
                 >
                   <td className="p-2 font-mono">{hourLabel(hour.hourUtc)}</td>
+                  <td className="p-2 font-mono">
+                    {formatLocalScheduleHour(hour.hourUtc, nowMs, timeZone, locale)}
+                  </td>
                   <td className="p-2 text-right font-mono">{fmt(hour.meanBuyGp)}</td>
                   <td className="p-2 text-right font-mono text-muted-foreground">
                     {hour.buyObservations}
@@ -945,6 +1116,25 @@ function hourLabel(hour: number) {
   return `${String(hour).padStart(2, "0")}:00`;
 }
 
+function formatLocalScheduleHour(hourUtc: number, nowMs: number, timeZone: string, locale: string) {
+  return formatLocalArbitrageTime(upcomingUtcHourTimestamp(hourUtc, nowMs), timeZone, locale);
+}
+
+function formatLocalSchedulePair(
+  buyHourUtc: number,
+  sellHourUtc: number,
+  nowMs: number,
+  timeZone: string,
+  locale: string,
+) {
+  const buyAt = upcomingUtcHourTimestamp(buyHourUtc, nowMs);
+  const hoursAfterBuy = (sellHourUtc - buyHourUtc + 24) % 24;
+  return {
+    buy: formatLocalArbitrageTime(buyAt, timeZone, locale),
+    sell: formatLocalArbitrageTime(buyAt + hoursAfterBuy * 60 * 60 * 1000, timeZone, locale),
+  };
+}
+
 function formatTradeAge(timestamp: number | null, nowMs: number | null) {
   if (timestamp == null || nowMs == null) return "unknown";
   const ageMinutes = Math.max(0, Math.floor((nowMs - timestamp * 1000) / 60_000));
@@ -974,15 +1164,4 @@ function calendarEvidenceLabel(
   if (evidence.status === "supported-negative") return `${bucketLabel}: lower in both periods`;
   if (evidence.status === "unconfirmed") return `${bucketLabel}: not confirmed by holdout`;
   return `${bucketLabel}: insufficient (${evidence.trainingSamples} train / ${evidence.validationSamples} holdout)`;
-}
-
-function formatLocalContext(context: LocalTimeContext) {
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: context.timeZone,
-  }).format(context.timestamp);
 }

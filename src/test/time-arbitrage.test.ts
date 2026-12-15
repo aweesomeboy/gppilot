@@ -3,12 +3,16 @@ import {
   allocateUpcomingBankroll,
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
+  formatLocalArbitrageTime,
+  formatLocalTimeContext,
+  formatUpcomingTimingLabel,
   getLocalTimeContext,
   analyzeUpcomingArbitrage,
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
   rankTimeArbitrageItems,
   upcomingTimingSignal,
+  upcomingUtcHourTimestamp,
   type TimeArbitrageAnalysis,
   type HourlyMarketPoint,
 } from "@/lib/time-arbitrage";
@@ -244,7 +248,55 @@ describe("time-of-day arbitrage analysis", () => {
   it("formats UTC date ranges with compatible date and time styles", () => {
     const range = formatTimeArbitrageRange("2026-11-01T00:00:00.000Z", "2026-11-08T14:00:00.000Z");
 
-    expect(range).toBe("1 Nov 2026, 00:00 – 8 Nov 2026, 14:00 UTC");
+    expect(range).toBe("01 Nov 2026, 00:00 – 08 Nov 2026, 14:00 (UTC)");
+  });
+
+  it("formats upcoming windows in the visitor timezone across midnight and DST", () => {
+    const beforeMidnightUtc = Date.parse("2026-12-15T23:30:00.000Z");
+    const nextUtcMidnight = upcomingUtcHourTimestamp(0, beforeMidnightUtc);
+    expect(new Date(nextUtcMidnight).toISOString()).toBe("2026-12-16T00:00:00.000Z");
+    expect(formatLocalArbitrageTime(nextUtcMidnight, "Europe/Ljubljana", "en-US")).toBe("01:00");
+    expect(
+      formatLocalArbitrageTime(
+        Date.parse("2026-12-15T23:30:00.000Z"),
+        "Europe/Ljubljana",
+        "en-GB",
+        true,
+      ),
+    ).toBe("16 Dec 2026, 00:30");
+
+    expect(
+      formatLocalArbitrageTime(Date.parse("2026-03-29T01:00:00.000Z"), "Europe/Ljubljana", "en-US"),
+    ).toBe("03:00");
+    expect(formatUpcomingTimingLabel(5, 10, beforeMidnightUtc, "Europe/Ljubljana", "en-US")).toBe(
+      "UPCOMING (06:00 Europe/Ljubljana)",
+    );
+    expect(
+      formatTimeArbitrageRange(
+        "2026-12-15T23:30:00.000Z",
+        "2026-12-16T01:00:00.000Z",
+        "Europe/Ljubljana",
+        "en-GB",
+      ),
+    ).toContain("16 Dec 2026");
+
+    const dstContext = getLocalTimeContext(
+      Date.parse("2026-03-29T01:00:00.000Z"),
+      "Europe/Ljubljana",
+    );
+    const formattedContext = formatLocalTimeContext(dstContext, "en-US");
+    expect(formattedContext).toContain("03:00");
+    expect(formattedContext).toContain("29 March");
+    expect(formattedContext).not.toContain("AM");
+    expect(formattedContext).not.toContain("PM");
+    expect(
+      formatLocalArbitrageTime(
+        Date.parse("2026-12-15T23:30:00.000Z"),
+        "Europe/Ljubljana",
+        "en-US",
+        true,
+      ),
+    ).toBe("16 Dec 2026, 00:30");
   });
 
   it("chooses a UTC-hour pair using only the training window and tests it later after GE tax", () => {
@@ -326,6 +378,17 @@ describe("time-of-day arbitrage analysis", () => {
   it("prefilters candidates using daily volume, 24-hour price, and a known four-hour limit", () => {
     const items = [
       {
+        id: 8,
+        name: "Most liquid",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 8_000,
+        lowVol: 2_000,
+        avgHigh: 1_000,
+        avgLow: 1_000,
+      },
+      {
         id: 1,
         name: "Eligible",
         icon: "",
@@ -335,6 +398,17 @@ describe("time-of-day arbitrage analysis", () => {
         lowVol: 2_000,
         avgHigh: 600,
         avgLow: 400,
+      },
+      {
+        id: 7,
+        name: "Second most liquid",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 8_000,
+        lowVol: 2_000,
+        avgHigh: 1_000,
+        avgLow: 1_000,
       },
       {
         id: 2,
@@ -371,7 +445,7 @@ describe("time-of-day arbitrage analysis", () => {
       },
     ];
 
-    expect(prefilterUpcomingCandidates(items).map(({ id }) => id)).toEqual([1]);
+    expect(prefilterUpcomingCandidates(items).map(({ id }) => id)).toEqual([7, 8, 1]);
   });
 
   it("uses UTC-hour medians, withstands isolated outliers, and caps cycle quantity by limit", () => {
@@ -429,6 +503,7 @@ describe("time-of-day arbitrage analysis", () => {
       signal: "buy-now",
       label: "BUY NOW",
     });
+
     expect(upcomingTimingSignal(14, 16, now)).toMatchObject({
       signal: "buy-in",
       label: "BUY IN 4h",

@@ -104,6 +104,25 @@ export function getLocalTimeContext(timestamp: number, timeZone: string): LocalT
   };
 }
 
+export function formatLocalTimeContext(context: LocalTimeContext, locale?: string) {
+  return new Intl.DateTimeFormat(formatLocalTimeLocale(locale, context.timeZone), {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: context.timeZone,
+    ...(context.timeZone.startsWith("Europe/") ? { hourCycle: "h23" } : {}),
+  }).format(context.timestamp);
+}
+
+function formatLocalTimeLocale(locale: string | undefined, timeZone: string) {
+  if (!timeZone.startsWith("Europe/")) return locale;
+  return new Intl.Locale(locale ?? Intl.DateTimeFormat().resolvedOptions().locale, {
+    region: "GB",
+  }).toString();
+}
+
 export type TimeArbitrageRankEntry = {
   id: number;
   name: string;
@@ -199,22 +218,24 @@ type UpcomingMarketItem = {
 };
 
 export function prefilterUpcomingCandidates(items: UpcomingMarketItem[]) {
-  return items.filter((item) => {
-    const dailyVolume = item.highVol + item.lowVol;
-    const price =
-      item.avgHigh != null && item.avgLow != null
-        ? (item.avgHigh + item.avgLow) / 2
-        : (item.avgHigh ?? item.avgLow);
-    return (
-      Number.isFinite(dailyVolume) &&
-      dailyVolume >= 5_000 &&
-      price != null &&
-      Number.isFinite(price) &&
-      price >= 500 &&
-      item.limit != null &&
-      item.limit > 0
-    );
-  });
+  return items
+    .filter((item) => {
+      const dailyVolume = item.highVol + item.lowVol;
+      const price =
+        item.avgHigh != null && item.avgLow != null
+          ? (item.avgHigh + item.avgLow) / 2
+          : (item.avgHigh ?? item.avgLow);
+      return (
+        Number.isFinite(dailyVolume) &&
+        dailyVolume >= 5_000 &&
+        price != null &&
+        Number.isFinite(price) &&
+        price >= 500 &&
+        item.limit != null &&
+        item.limit > 0
+      );
+    })
+    .sort((a, b) => b.highVol + b.lowVol - (a.highVol + a.lowVol) || a.id - b.id);
 }
 
 export function analyzeUpcomingArbitrage(
@@ -383,6 +404,46 @@ export function upcomingTimingSignal(buyHourUtc: number, sellHourUtc: number, no
     signal: "upcoming" as const,
     label: `UPCOMING (${String(buyHourUtc).padStart(2, "0")}:00 UTC)`,
   };
+}
+
+export function upcomingUtcHourTimestamp(hourUtc: number, nowMs: number) {
+  if (!Number.isInteger(hourUtc) || hourUtc < 0 || hourUtc >= DAY_HOURS)
+    throw new RangeError("UTC hour must be an integer from 0 to 23");
+  const currentHourStart = Math.floor(nowMs / (HOUR_SECONDS * 1000)) * HOUR_SECONDS * 1000;
+  const currentHourUtc = new Date(nowMs).getUTCHours();
+  const hoursUntil = (hourUtc - currentHourUtc + DAY_HOURS) % DAY_HOURS;
+  return currentHourStart + hoursUntil * HOUR_SECONDS * 1000;
+}
+
+export function formatLocalArbitrageTime(
+  timestampMs: number,
+  timeZone: string,
+  locale?: string,
+  includeDate = false,
+) {
+  const options: Intl.DateTimeFormatOptions = {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(includeDate ? { day: "2-digit", month: "short", year: "numeric" } : {}),
+    ...(timeZone.startsWith("Europe/") ? { hourCycle: "h23" } : {}),
+  };
+  return new Intl.DateTimeFormat(formatLocalTimeLocale(locale, timeZone), options).format(
+    timestampMs,
+  );
+}
+
+export function formatUpcomingTimingLabel(
+  buyHourUtc: number,
+  sellHourUtc: number,
+  nowMs: number,
+  timeZone: string,
+  locale?: string,
+) {
+  const timing = upcomingTimingSignal(buyHourUtc, sellHourUtc, nowMs);
+  if (timing.signal !== "upcoming") return timing.label;
+  const buyAt = upcomingUtcHourTimestamp(buyHourUtc, nowMs);
+  return `UPCOMING (${formatLocalArbitrageTime(buyAt, timeZone, locale)} ${timeZone})`;
 }
 
 export function rankUpcomingSuggestions(
@@ -587,15 +648,13 @@ export function rankTimeArbitrageItems(
     });
 }
 
-export function formatTimeArbitrageRange(start: string, end: string) {
-  const formatDate = (value: string) =>
-    new Date(value).toLocaleString("en-GB", {
-      timeZone: "UTC",
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-
-  return `${formatDate(start)} – ${formatDate(end)} UTC`;
+export function formatTimeArbitrageRange(
+  start: string,
+  end: string,
+  timeZone = "UTC",
+  locale = "en-GB",
+) {
+  return `${formatLocalArbitrageTime(Date.parse(start), timeZone, locale, true)} – ${formatLocalArbitrageTime(Date.parse(end), timeZone, locale, true)} (${timeZone})`;
 }
 
 const HOUR_SECONDS = 60 * 60;
