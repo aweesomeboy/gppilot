@@ -754,7 +754,7 @@ function TimeArbitragePage() {
                     <th
                       key={heading}
                       scope="col"
-                      className={`px-3 py-3 text-left font-medium ${heading === "Item" ? "sticky left-0 z-10 bg-muted" : ""}`}
+                      className={`px-3 py-3 text-left font-medium ${heading === "Item" ? "sticky left-0 z-10 w-32 min-w-32 max-w-32 bg-muted sm:w-56 sm:min-w-56 sm:max-w-none" : heading === "History Freshness" ? "w-40 min-w-40 max-w-40 whitespace-normal [overflow-wrap:anywhere] sm:w-auto sm:min-w-0 sm:max-w-none sm:whitespace-nowrap" : ""}`}
                     >
                       {heading}
                     </th>
@@ -781,8 +781,8 @@ function TimeArbitragePage() {
                         key={entry.id}
                         className="border-t border-border/60 odd:bg-muted/20 hover:bg-accent/50"
                       >
-                        <td className="sticky left-0 z-[1] min-w-56 bg-card px-3 py-3">
-                          <div className="flex items-center gap-2">
+                        <td className="sticky left-0 z-[1] w-32 min-w-32 max-w-32 bg-card px-3 py-3 sm:w-56 sm:min-w-56 sm:max-w-none">
+                          <div className="flex min-w-0 items-center gap-2">
                             <img
                               src={iconUrl(entry.icon)}
                               alt=""
@@ -790,12 +790,12 @@ function TimeArbitragePage() {
                             />
                             <a
                               href={`/item/${slugify(entry.name)}`}
-                              className="font-medium text-gold hover:underline"
+                              className="min-w-0 font-medium text-gold hover:underline [overflow-wrap:anywhere]"
                             >
                               {entry.name}
                             </a>
                           </div>
-                          <div className="ml-9 mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                          <div className="ml-0 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground sm:ml-9 sm:flex-nowrap">
                             <span>{entry.members ? "Members" : "F2P"}</span>
                             <Button
                               type="button"
@@ -885,7 +885,7 @@ function TimeArbitragePage() {
                             {fmt(entry.profile.validationMeanNetGp)} gp/window
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 text-xs">
+                        <td className="w-40 min-w-40 max-w-40 whitespace-normal px-3 py-3 text-xs [overflow-wrap:anywhere] sm:w-auto sm:min-w-0 sm:max-w-none sm:whitespace-nowrap">
                           {formatTradeAge(Date.parse(entry.profile.historyUpdatedAt) / 1000, nowMs)}
                           <span className="mt-1 block text-muted-foreground">
                             {formatLocalArbitrageTime(
