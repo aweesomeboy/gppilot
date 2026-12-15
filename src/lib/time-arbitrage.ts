@@ -262,10 +262,21 @@ export function analyzeUpcomingArbitrage(
   }));
   const validationByTimestamp = new Map(
     history
-      .filter((point) => point.timestamp >= validationStart)
+      .filter((point) => point.timestamp >= validationStart && point.timestamp < todayStart)
       .map((point) => [point.timestamp, point]),
   );
-  let best: Omit<UpcomingProfile, "calendar"> | null = null;
+  let bestTraining: Pick<
+    UpcomingProfile,
+    | "buyHourUtc"
+    | "sellHourUtc"
+    | "targetBuyGp"
+    | "targetSellGp"
+    | "netProfitGp"
+    | "roiPercent"
+    | "averageBuyHourVolume"
+    | "cycleQuantity"
+    | "cycleProfitGp"
+  > | null = null;
 
   for (let buyHourUtc = 0; buyHourUtc < DAY_HOURS; buyHourUtc++) {
     const buyMedian = medians[buyHourUtc]!.buy;
@@ -283,30 +294,6 @@ export function analyzeUpcomingArbitrage(
       const cycleQuantity = Math.min(limit, Math.floor(averageBuyHourVolume));
       if (cycleQuantity <= 0) continue;
 
-      let validationNetProfitGp = 0;
-      let positiveDays = 0;
-      const validationNetPerItem: number[] = [];
-      const validationBuyHourVolumes: Array<number | null> = Array(7).fill(null);
-      for (let day = 0; day < 7; day++) {
-        const buyTimestamp =
-          validationStart + day * DAY_HOURS * HOUR_SECONDS + buyHourUtc * HOUR_SECONDS;
-        const buy = validationByTimestamp.get(buyTimestamp);
-        const sell = validationByTimestamp.get(buyTimestamp + hoursAfterBuy * HOUR_SECONDS);
-        if (buy) {
-          const observedVolume = buy.highPriceVolume + buy.lowPriceVolume;
-          if (Number.isFinite(observedVolume) && observedVolume >= 0)
-            validationBuyHourVolumes[day] = Math.floor(observedVolume);
-        }
-        if (!buy || !sell || !isPrice(buy.avgLowPrice) || !isPrice(sell.avgHighPrice)) continue;
-        const dayNet = sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice);
-        const volume = Math.floor(buy.highPriceVolume + buy.lowPriceVolume);
-        const dayQuantity = Math.min(limit, Math.max(0, volume));
-        validationNetPerItem.push(dayNet);
-        if (dayNet > 0 && dayQuantity > 0) positiveDays++;
-        validationNetProfitGp += dayNet * dayQuantity;
-      }
-      if (positiveDays < 5 || validationNetProfitGp <= 0) continue;
-
       const candidate = {
         buyHourUtc,
         sellHourUtc,
@@ -317,48 +304,80 @@ export function analyzeUpcomingArbitrage(
         averageBuyHourVolume,
         cycleQuantity,
         cycleProfitGp: netProfitGp * cycleQuantity,
-        validationNetProfitGp,
-        positiveDays,
-        validationSamples: validationNetPerItem.length,
-        validationLowerQuartileNetGp: quantile(validationNetPerItem, 0.25),
-        worstValidationNetGp: Math.min(...validationNetPerItem),
-        averageLosingDayNetGp: averageNegative(validationNetPerItem),
-        validationBuyHourVolumes,
-        validationDays: 7 as const,
       };
       if (
-        !best ||
-        candidate.cycleProfitGp > best.cycleProfitGp ||
-        (candidate.cycleProfitGp === best.cycleProfitGp &&
-          (candidate.roiPercent > best.roiPercent ||
-            (candidate.roiPercent === best.roiPercent &&
-              (candidate.buyHourUtc < best.buyHourUtc ||
-                (candidate.buyHourUtc === best.buyHourUtc &&
-                  candidate.sellHourUtc < best.sellHourUtc)))))
+        !bestTraining ||
+        candidate.cycleProfitGp > bestTraining.cycleProfitGp ||
+        (candidate.cycleProfitGp === bestTraining.cycleProfitGp &&
+          (candidate.roiPercent > bestTraining.roiPercent ||
+            (candidate.roiPercent === bestTraining.roiPercent &&
+              (candidate.buyHourUtc < bestTraining.buyHourUtc ||
+                (candidate.buyHourUtc === bestTraining.buyHourUtc &&
+                  candidate.sellHourUtc < bestTraining.sellHourUtc)))))
       )
-        best = candidate;
+        bestTraining = candidate;
     }
   }
 
-  return best
-    ? {
-        status: "ready",
-        profile: {
-          ...best,
-          calendar: analyzeCalendarEffects(history, best.buyHourUtc, best.sellHourUtc, nowMs),
-        },
-      }
-    : { status: "excluded", reason: "no-profitable-validation" };
+  if (!bestTraining) return { status: "excluded", reason: "no-profitable-validation" };
+
+  const hoursAfterBuy =
+    (bestTraining.sellHourUtc - bestTraining.buyHourUtc + DAY_HOURS) % DAY_HOURS;
+  let validationNetProfitGp = 0;
+  let positiveDays = 0;
+  const validationNetPerItem: number[] = [];
+  const validationBuyHourVolumes: Array<number | null> = Array(7).fill(null);
+  for (let day = 0; day < 7; day++) {
+    const buyTimestamp =
+      validationStart + day * DAY_HOURS * HOUR_SECONDS + bestTraining.buyHourUtc * HOUR_SECONDS;
+    const buy = validationByTimestamp.get(buyTimestamp);
+    const sell = validationByTimestamp.get(buyTimestamp + hoursAfterBuy * HOUR_SECONDS);
+    if (buy) {
+      const observedVolume = buy.highPriceVolume + buy.lowPriceVolume;
+      if (Number.isFinite(observedVolume) && observedVolume >= 0)
+        validationBuyHourVolumes[day] = Math.floor(observedVolume);
+    }
+    if (!buy || !sell || !isPrice(buy.avgLowPrice) || !isPrice(sell.avgHighPrice)) continue;
+    const dayNet = sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice);
+    const volume = Math.floor(buy.highPriceVolume + buy.lowPriceVolume);
+    const dayQuantity = Math.min(limit, Math.max(0, volume));
+    validationNetPerItem.push(dayNet);
+    if (dayNet > 0 && dayQuantity > 0) positiveDays++;
+    validationNetProfitGp += dayNet * dayQuantity;
+  }
+  if (positiveDays < 5 || validationNetProfitGp <= 0)
+    return { status: "excluded", reason: "no-profitable-validation" };
+
+  return {
+    status: "ready",
+    profile: {
+      ...bestTraining,
+      validationNetProfitGp,
+      positiveDays,
+      validationSamples: validationNetPerItem.length,
+      validationLowerQuartileNetGp: quantile(validationNetPerItem, 0.25),
+      worstValidationNetGp: Math.min(...validationNetPerItem),
+      averageLosingDayNetGp: averageNegative(validationNetPerItem),
+      validationBuyHourVolumes,
+      validationDays: 7,
+      calendar: analyzeCalendarEffects(
+        history,
+        bestTraining.buyHourUtc,
+        bestTraining.sellHourUtc,
+        nowMs,
+      ),
+    },
+  };
 }
 
 export function upcomingTimingSignal(buyHourUtc: number, sellHourUtc: number, nowMs: number) {
   const currentHour = new Date(nowMs).getUTCHours();
   const hoursUntilBuy = (buyHourUtc - currentHour + DAY_HOURS) % DAY_HOURS;
   if (hoursUntilBuy === 0) return { hoursUntilBuy, signal: "buy-now" as const, label: "BUY NOW" };
-  if (hoursUntilBuy <= 4)
-    return { hoursUntilBuy, signal: "buy-in" as const, label: `BUY IN ${hoursUntilBuy}h` };
   if (currentHour === sellHourUtc)
     return { hoursUntilBuy, signal: "sell-window" as const, label: "SELL WINDOW" };
+  if (hoursUntilBuy <= 4)
+    return { hoursUntilBuy, signal: "buy-in" as const, label: `BUY IN ${hoursUntilBuy}h` };
   return {
     hoursUntilBuy,
     signal: "upcoming" as const,
@@ -686,7 +705,13 @@ function averageNegative(values: number[]) {
     : null;
 }
 
-type CalendarPairObservation = { dayStart: number; weekday: number; month: number; netGp: number };
+type CalendarPairObservation = {
+  dayStart: number;
+  sellTimestamp: number;
+  weekday: number;
+  month: number;
+  netGp: number;
+};
 
 function analyzeCalendarEffects(
   history: HourlyMarketPoint[],
@@ -706,6 +731,7 @@ function analyzeCalendarEffects(
     const date = new Date(dayStart * 1000);
     observations.push({
       dayStart,
+      sellTimestamp: sell.timestamp,
       weekday: date.getUTCDay(),
       month: date.getUTCMonth(),
       netGp: sell.avgHighPrice - buy.avgLowPrice - geTax(sell.avgHighPrice),
@@ -759,10 +785,18 @@ function evaluateCalendarBuckets(
   const allTraining: number[] = [];
   const allValidation: number[] = [];
   for (const observation of observations) {
-    if (observation.dayStart >= trainingStart && observation.dayStart < validationStart) {
+    if (
+      observation.dayStart >= trainingStart &&
+      observation.dayStart < validationStart &&
+      observation.sellTimestamp < validationStart
+    ) {
       allTraining.push(observation.netGp);
       trainingByBucket[getBucket(observation)]!.push(observation.netGp);
-    } else if (observation.dayStart >= validationStart && observation.dayStart < validationEnd) {
+    } else if (
+      observation.dayStart >= validationStart &&
+      observation.dayStart < validationEnd &&
+      observation.sellTimestamp < validationEnd
+    ) {
       allValidation.push(observation.netGp);
       validationByBucket[getBucket(observation)]!.push(observation.netGp);
     }
