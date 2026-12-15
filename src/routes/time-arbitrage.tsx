@@ -5,7 +5,7 @@ import { Clock3, Search, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
-import { analyzeTimeArbitrage } from "@/lib/time-arbitrage";
+import { analyzeTimeArbitrage, formatTimeArbitrageRange } from "@/lib/time-arbitrage";
 import type { MarketItem } from "@/lib/osrs.functions";
 
 const historyQuery = (id: number) =>
@@ -190,8 +190,8 @@ function AnalysisPanel({
     );
   }
 
-  const dates = `${new Date(analysis.trainingStart).toLocaleString("en-GB", { timeZone: "UTC", dateStyle: "medium", hour: "2-digit", minute: "2-digit" })} – ${new Date(analysis.testStart).toLocaleString("en-GB", { timeZone: "UTC", dateStyle: "medium", hour: "2-digit", minute: "2-digit" })} UTC`;
-  const testDates = `${new Date(analysis.testStart).toLocaleString("en-GB", { timeZone: "UTC", dateStyle: "medium", hour: "2-digit", minute: "2-digit" })} – ${new Date(analysis.testEnd).toLocaleString("en-GB", { timeZone: "UTC", dateStyle: "medium", hour: "2-digit", minute: "2-digit" })} UTC`;
+  const dates = formatTimeArbitrageRange(analysis.trainingStart, analysis.testStart);
+  const testDates = formatTimeArbitrageRange(analysis.testStart, analysis.testEnd);
 
   if (analysis.status === "insufficient-training-pairs") {
     return (
