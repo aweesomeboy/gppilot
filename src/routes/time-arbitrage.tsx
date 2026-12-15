@@ -1,12 +1,26 @@
-import { useQuery, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
 import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Clock3, Search, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
-import { analyzeTimeArbitrage, formatTimeArbitrageRange } from "@/lib/time-arbitrage";
+import {
+  analyzeTimeArbitrage,
+  formatTimeArbitrageRange,
+  getLocalTimeContext,
+  rankTimeArbitrageItems,
+  type LocalTimeContext,
+  type TimeArbitrageAnalysis,
+} from "@/lib/time-arbitrage";
 import type { MarketItem } from "@/lib/osrs.functions";
+
+const MAX_RANKED_ITEMS = 8;
+const HISTORY_CONCURRENCY = 2;
+
+function observedVolume(item: MarketItem, hasRecentVolume: boolean) {
+  return hasRecentVolume ? (item.recentVolume ?? 0) : item.highVol + item.lowVol;
+}
 
 const historyQuery = (id: number) =>
   queryOptions({
@@ -15,6 +29,48 @@ const historyQuery = (id: number) =>
     staleTime: 60_000,
   });
 
+type RankedHistoryResult = {
+  id: number;
+  name: string;
+  observedVolume: number;
+  analysis?: TimeArbitrageAnalysis;
+  error?: string;
+};
+
+async function loadRankedHistories(
+  items: MarketItem[],
+  queryClient: ReturnType<typeof useQueryClient>,
+  nowMs: number,
+  hasRecentVolume: boolean,
+): Promise<RankedHistoryResult[]> {
+  const results: RankedHistoryResult[] = new Array(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(HISTORY_CONCURRENCY, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      const item = items[index]!;
+      try {
+        const points = await queryClient.fetchQuery(historyQuery(item.id));
+        results[index] = {
+          id: item.id,
+          name: item.name,
+          observedVolume: observedVolume(item, hasRecentVolume),
+          analysis: analyzeTimeArbitrage(points, nowMs),
+        };
+      } catch (error) {
+        results[index] = {
+          id: item.id,
+          name: item.name,
+          observedVolume: observedVolume(item, hasRecentVolume),
+          error: error instanceof Error ? error.message : "Price history request failed",
+        };
+      }
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export const Route = createFileRoute("/time-arbitrage")({
   head: () => ({
     meta: [
@@ -22,7 +78,7 @@ export const Route = createFileRoute("/time-arbitrage")({
       {
         name: "description",
         content:
-          "Explore historical OSRS Grand Exchange price patterns by UTC hour with a forward holdout and GE tax.",
+          "Explore historically tested OSRS Grand Exchange buy and sell hours, ranked by your local time and observed holdout results.",
       },
       { property: "og:title", content: "OSRS Time-of-Day Arbitrage Explorer" },
       {
@@ -53,13 +109,66 @@ function TimeArbitrageError({ error }: ErrorComponentProps) {
 
 function TimeArbitragePage() {
   const { data } = useSuspenseQuery(marketQuery);
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<MarketItem | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  useEffect(() => {
+    const updateTime = () => setNowMs(Date.now());
+    updateTime();
+    const interval = window.setInterval(updateTime, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+  const localContext = useMemo(
+    () => (nowMs == null ? null : getLocalTimeContext(nowMs, timeZone)),
+    [nowMs, timeZone],
+  );
   const searchResults = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (term.length < 2) return [];
     return data.items.filter((item) => item.name.toLowerCase().includes(term)).slice(0, 8);
   }, [data.items, query]);
+  const hasRecentVolume = data.items.some(
+    (item) => item.recentVolume != null && item.recentVolume > 0,
+  );
+  const rankedItems = useMemo(() => {
+    return [...data.items]
+      .filter((item) => observedVolume(item, hasRecentVolume) > 0)
+      .sort(
+        (a, b) =>
+          observedVolume(b, hasRecentVolume) - observedVolume(a, hasRecentVolume) ||
+          (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
+          a.id - b.id,
+      )
+      .slice(0, MAX_RANKED_ITEMS);
+  }, [data.items, hasRecentVolume]);
+  const rankedIds = useMemo(() => rankedItems.map((item) => item.id), [rankedItems]);
+  const rankedHistory = useQuery({
+    queryKey: ["time-arbitrage-ranked-history", rankedIds, hasRecentVolume],
+    queryFn: () =>
+      loadRankedHistories(rankedItems, queryClient, nowMs ?? Date.now(), hasRecentVolume),
+    enabled: localContext != null && rankedItems.length > 0,
+    staleTime: 60_000,
+  });
+  const itemById = useMemo(() => new Map(data.items.map((item) => [item.id, item])), [data.items]);
+  const rankedByTime = useMemo(() => {
+    if (!rankedHistory.data || localContext == null) return [];
+    return rankTimeArbitrageItems(
+      rankedHistory.data.flatMap((entry) => {
+        if (!entry.analysis) return [];
+        const item = itemById.get(entry.id);
+        return [
+          {
+            ...entry,
+            analysis: entry.analysis,
+            observedVolume: item ? observedVolume(item, hasRecentVolume) : entry.observedVolume,
+          },
+        ];
+      }),
+      localContext.timestamp,
+    );
+  }, [rankedHistory.data, localContext, itemById, hasRecentVolume]);
   const series = useQuery({ ...historyQuery(selected?.id ?? 1), enabled: selected != null });
   const analysis = useMemo(
     () => (selected && series.data ? analyzeTimeArbitrage(series.data) : null),
@@ -80,6 +189,121 @@ function TimeArbitragePage() {
           of observed prices.
         </p>
       </header>
+
+      <section
+        aria-labelledby="local-ranking-title"
+        className="mb-5 rounded-lg border border-border bg-card p-4"
+      >
+        <div className="flex items-center gap-2">
+          <Clock3 className="h-4 w-4 text-gold" aria-hidden="true" />
+          <h2 id="local-ranking-title" className="font-semibold">
+            Time-matched item ranking
+          </h2>
+        </div>
+        {localContext ? (
+          <p role="status" className="mt-2 text-sm text-muted-foreground">
+            Your local context: {formatLocalContext(localContext)} ({localContext.timeZone}).
+          </p>
+        ) : (
+          <p role="status" className="mt-2 text-sm text-muted-foreground">
+            Detecting your browser’s local time…
+          </p>
+        )}
+        <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+          We check the eight most active items using observed five-minute volume (24-hour volume if
+          no five-minute activity is observed), then rank supported historical patterns by the next
+          buy-hour window, holdout win rate, and net gp. The holdout covers one week; it is not
+          enough evidence for weekday or month/season-specific boosts, so those calendar details are
+          shown for context only. This ranks past observations, not forecasts or guaranteed
+          fills/earnings.
+        </p>
+        {localContext && rankedItems.length === 0 && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            No items have observed trading volume in the current market snapshot.
+          </p>
+        )}
+        {rankedHistory.isLoading && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            Checking hourly histories for the most active items…
+          </p>
+        )}
+        {rankedHistory.isError && (
+          <div
+            role="alert"
+            className="mt-4 rounded-md border border-down/40 bg-down/10 p-3 text-sm"
+          >
+            The item ranking could not be loaded.{" "}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-gold underline"
+              onClick={() => rankedHistory.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+        {rankedHistory.data && (
+          <>
+            {rankedHistory.data.some((entry) => entry.error) && (
+              <p role="status" className="mt-3 text-xs text-muted-foreground">
+                Could not load history for{" "}
+                {rankedHistory.data.filter((entry) => entry.error).length} item(s); remaining
+                results are still shown. Use item search to try another item.
+              </p>
+            )}
+            {rankedByTime.length > 0 ? (
+              <ol className="mt-3 divide-y divide-border/60 rounded-md border border-border/70">
+                {rankedByTime.map((entry) => {
+                  const item = itemById.get(entry.id);
+                  if (!item) return null;
+                  const localWindow = new Date(
+                    localContext!.timestamp + entry.hoursUntilBuyWindow * 60 * 60 * 1000,
+                  );
+                  const buyWindow =
+                    entry.hoursUntilBuyWindow === 0
+                      ? "Historical buy hour is now"
+                      : `Historical buy hour in ${entry.hoursUntilBuyWindow}h (${localWindow.toLocaleTimeString(
+                          undefined,
+                          {
+                            hour: "numeric",
+                            timeZone: localContext!.timeZone,
+                          },
+                        )} local)`;
+                  return (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelected(item);
+                          setQuery("");
+                        }}
+                        className="flex min-h-14 w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <img src={iconUrl(item.icon)} alt="" className="h-6 w-6 object-contain" />
+                        <span className="font-medium">{item.name}</span>
+                        <span className="text-xs text-muted-foreground">{buyWindow}</span>
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          Holdout {entry.analysis.test.positiveSamples}/
+                          {entry.analysis.test.samples} positive ·{" "}
+                          {fmt(entry.analysis.test.meanNetGp)} gp/trade
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              !rankedHistory.isLoading && (
+                <p role="status" className="mt-4 text-sm text-muted-foreground">
+                  No reliable positive held-out pattern was found in the most active items. Search
+                  for any item below to inspect its history.
+                </p>
+              )
+            )}
+          </>
+        )}
+      </section>
 
       <section className="mb-5 rounded-lg border border-border bg-card p-4">
         <label htmlFor="arbitrage-item-search" className="mb-2 block text-sm font-medium">
@@ -357,4 +581,15 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
 
 function hourLabel(hour: number) {
   return `${String(hour).padStart(2, "0")}:00`;
+}
+
+function formatLocalContext(context: LocalTimeContext) {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: context.timeZone,
+  }).format(context.timestamp);
 }

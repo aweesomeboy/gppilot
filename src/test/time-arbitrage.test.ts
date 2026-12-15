@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
+  getLocalTimeContext,
+  rankTimeArbitrageItems,
+  type TimeArbitrageAnalysis,
   type HourlyMarketPoint,
 } from "@/lib/time-arbitrage";
 
@@ -25,7 +28,131 @@ function history(testSellPrice = 300): HourlyMarketPoint[] {
   });
 }
 
+function readyAnalysis(
+  buyHourUtc: number,
+  positiveSamples = 5,
+  meanNetGp = 100,
+): TimeArbitrageAnalysis {
+  const stats = {
+    samples: 7,
+    meanBuyGp: 100,
+    meanSellGp: 250,
+    meanNetGp: 150,
+    meanNetReturnPercent: 150,
+  };
+  return {
+    status: "ready",
+    observations: 336,
+    historyStart: "2026-01-01T00:00:00.000Z",
+    trainingStart: "2026-01-02T00:00:00.000Z",
+    testStart: "2026-01-09T00:00:00.000Z",
+    testEnd: "2026-01-15T23:00:00.000Z",
+    candidate: { buyHourUtc, sellHourUtc: (buyHourUtc + 2) % 24, training: stats },
+    test: {
+      ...stats,
+      meanNetGp,
+      medianNetGp: meanNetGp,
+      positiveSamples,
+      lossOverFivePercent: 0,
+    },
+    hourlyTraining: [],
+  };
+}
+
 describe("time-of-day arbitrage analysis", () => {
+  it("uses the supplied local timezone for calendar boundaries", () => {
+    const context = getLocalTimeContext(
+      Date.parse("2026-01-01T00:30:00.000Z"),
+      "America/Los_Angeles",
+    );
+
+    expect(context).toMatchObject({
+      year: 2025,
+      month: 12,
+      day: 31,
+      hour: 16,
+      minute: 30,
+      weekday: 3,
+    });
+  });
+
+  it("handles skipped and repeated local hours across daylight-saving transitions", () => {
+    const springBefore = getLocalTimeContext(
+      Date.parse("2026-03-08T06:30:00.000Z"),
+      "America/New_York",
+    );
+    const springAfter = getLocalTimeContext(
+      Date.parse("2026-03-08T07:30:00.000Z"),
+      "America/New_York",
+    );
+    const fallBefore = getLocalTimeContext(
+      Date.parse("2026-11-01T05:30:00.000Z"),
+      "America/New_York",
+    );
+    const fallAfter = getLocalTimeContext(
+      Date.parse("2026-11-01T06:30:00.000Z"),
+      "America/New_York",
+    );
+
+    expect(springBefore.hour).toBe(1);
+    expect(springAfter.hour).toBe(3);
+    expect(fallBefore.hour).toBe(1);
+    expect(fallAfter.hour).toBe(1);
+    expect(fallBefore.timestamp).not.toBe(fallAfter.timestamp);
+  });
+
+  it("ranks ready patterns by the next UTC buy window and holdout evidence", () => {
+    const now = Date.parse("2026-06-15T10:30:00.000Z");
+    const ranked = rankTimeArbitrageItems(
+      [
+        { id: 4, name: "Later", observedVolume: 900, analysis: readyAnalysis(12) },
+        { id: 3, name: "Weaker now", observedVolume: 100, analysis: readyAnalysis(10, 4, 50) },
+        { id: 2, name: "Stronger now", observedVolume: 100, analysis: readyAnalysis(10, 6, 50) },
+        {
+          id: 5,
+          name: "Negative holdout",
+          observedVolume: 1000,
+          analysis: readyAnalysis(10, 7, -50),
+        },
+        {
+          id: 1,
+          name: "Insufficient",
+          observedVolume: 10_000,
+          analysis: {
+            status: "insufficient-history",
+            observations: 10,
+            availableHours: 9,
+            requiredHours: 336,
+          },
+        },
+      ],
+      now,
+    );
+
+    expect(ranked.map((entry) => entry.name)).toEqual(["Stronger now", "Weaker now", "Later"]);
+    expect(ranked.map((entry) => entry.hoursUntilBuyWindow)).toEqual([0, 0, 2]);
+  });
+
+  it("uses a stable name and id tie-breaker when contextual evidence is equal", () => {
+    const analysis = readyAnalysis(10);
+    const ranked = rankTimeArbitrageItems(
+      [
+        { id: 3, name: "Same", observedVolume: 100, analysis },
+        { id: 2, name: "Zulu", observedVolume: 100, analysis },
+        { id: 4, name: "Same", observedVolume: 100, analysis },
+        { id: 1, name: "Alpha", observedVolume: 100, analysis },
+      ],
+      Date.parse("2026-06-15T10:30:00.000Z"),
+    );
+
+    expect(ranked.map((entry) => [entry.name, entry.id])).toEqual([
+      ["Alpha", 1],
+      ["Same", 3],
+      ["Same", 4],
+      ["Zulu", 2],
+    ]);
+  });
+
   it("formats UTC date ranges with compatible date and time styles", () => {
     const range = formatTimeArbitrageRange("2026-11-01T00:00:00.000Z", "2026-11-08T14:00:00.000Z");
 
