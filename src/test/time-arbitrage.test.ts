@@ -3,11 +3,13 @@ import {
   allocateUpcomingBankroll,
   analyzeTimeArbitrage,
   calculateUpcomingTradePlan,
+  evaluateLatestInstantPriceCheck,
   formatTimeArbitrageRange,
   formatLocalArbitrageTime,
   formatLocalTimeContext,
   formatUpcomingTimingLabel,
   getLocalTimeContext,
+  mapLatestInstantTransactions,
   analyzeUpcomingArbitrage,
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
@@ -154,6 +156,29 @@ function longCalendarHistory(weekdayBoostInHoldout = true): HourlyMarketPoint[] 
 }
 
 describe("time-of-day arbitrage analysis", () => {
+  it("maps latest instant transaction sides and checks targets using their correct price direction", () => {
+    const transactions = mapLatestInstantTransactions({
+      high: 250,
+      highTime: 1_800_000_000,
+      low: 220,
+      lowTime: 1_800_000_100,
+    });
+
+    expect(transactions).toEqual({
+      latestInstantBuyGp: 250,
+      latestInstantBuyTime: 1_800_000_000,
+      latestInstantSellGp: 220,
+      latestInstantSellTime: 1_800_000_100,
+    });
+    expect(evaluateLatestInstantPriceCheck(transactions, 230, 240)).toEqual({
+      netAfterTaxGp: -34,
+      meetsHistoricalTargets: false,
+    });
+    expect(
+      evaluateLatestInstantPriceCheck({ ...transactions, latestInstantBuyGp: null }, 230, 240),
+    ).toEqual({ netAfterTaxGp: null, meetsHistoricalTargets: false });
+  });
+
   it("uses the supplied local timezone for calendar boundaries", () => {
     const context = getLocalTimeContext(
       Date.parse("2026-01-01T00:30:00.000Z"),

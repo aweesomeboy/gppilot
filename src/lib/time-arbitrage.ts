@@ -209,10 +209,10 @@ export type UpcomingSuggestion = {
   recentVolume: number | null;
   lastTradeTimestamp: number | null;
   recentImmediateNetGp: number | null;
-  currentBuyGp: number | null;
-  currentBuyTime: number | null;
-  currentSellGp: number | null;
-  currentSellTime: number | null;
+  latestInstantBuyGp: number | null;
+  latestInstantBuyTime: number | null;
+  latestInstantSellGp: number | null;
+  latestInstantSellTime: number | null;
   calendarEffects: {
     weekday: CalendarBucketEvidence | null;
     month: CalendarBucketEvidence | null;
@@ -543,6 +543,43 @@ export function formatUpcomingTimingLabel(
   return `UPCOMING (${formatLocalArbitrageTime(buyAt, timeZone, locale)} ${timeZone})`;
 }
 
+export type LatestInstantTransactions = {
+  latestInstantBuyGp: number | null;
+  latestInstantBuyTime: number | null;
+  latestInstantSellGp: number | null;
+  latestInstantSellTime: number | null;
+};
+
+export function mapLatestInstantTransactions(prices: {
+  high: number | null;
+  highTime: number | null;
+  low: number | null;
+  lowTime: number | null;
+}): LatestInstantTransactions {
+  return {
+    latestInstantBuyGp: prices.high,
+    latestInstantBuyTime: prices.highTime,
+    latestInstantSellGp: prices.low,
+    latestInstantSellTime: prices.lowTime,
+  };
+}
+
+export function evaluateLatestInstantPriceCheck(
+  transactions: LatestInstantTransactions,
+  targetBuyGp: number,
+  targetSellGp: number,
+) {
+  const buyGp = isPrice(transactions.latestInstantBuyGp) ? transactions.latestInstantBuyGp : null;
+  const sellGp = isPrice(transactions.latestInstantSellGp)
+    ? transactions.latestInstantSellGp
+    : null;
+  return {
+    netAfterTaxGp: buyGp != null && sellGp != null ? sellGp - buyGp - geTax(sellGp) : null,
+    meetsHistoricalTargets:
+      buyGp != null && sellGp != null && buyGp <= targetBuyGp && sellGp >= targetSellGp,
+  };
+}
+
 export function rankUpcomingSuggestions(
   items: Array<{
     id: number;
@@ -558,10 +595,10 @@ export function rankUpcomingSuggestions(
     highTime?: number | null;
     lowTime?: number | null;
     dailyVolumeKnown?: boolean;
-    currentBuyGp?: number | null;
-    currentBuyTime?: number | null;
-    currentSellGp?: number | null;
-    currentSellTime?: number | null;
+    latestInstantBuyGp?: number | null;
+    latestInstantBuyTime?: number | null;
+    latestInstantSellGp?: number | null;
+    latestInstantSellTime?: number | null;
   }>,
   nowMs: number,
   cash: number | null,
@@ -650,10 +687,10 @@ export function rankUpcomingSuggestions(
         recentVolume,
         lastTradeTimestamp,
         recentImmediateNetGp,
-        currentBuyGp: item.currentBuyGp ?? null,
-        currentBuyTime: item.currentBuyTime ?? null,
-        currentSellGp: item.currentSellGp ?? null,
-        currentSellTime: item.currentSellTime ?? null,
+        latestInstantBuyGp: item.latestInstantBuyGp ?? null,
+        latestInstantBuyTime: item.latestInstantBuyTime ?? null,
+        latestInstantSellGp: item.latestInstantSellGp ?? null,
+        latestInstantSellTime: item.latestInstantSellTime ?? null,
         calendarEffects: { weekday, month },
       },
     ];
