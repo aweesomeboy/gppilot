@@ -14,7 +14,7 @@ import {
 } from "recharts";
 import { Button } from "@/components/ui/button";
 import { ListFilters, type FilterField, type FilterPreset } from "@/components/ListFilters";
-import { fmt, geTax, iconUrl, marketQuery, slugify } from "@/lib/osrs";
+import { fmt, iconUrl, marketQuery, slugify } from "@/lib/osrs";
 import { getTimeseries, getTimeseriesBatch, type TimeseriesBatchEntry } from "@/lib/osrs.functions";
 import { TIMESERIES_BATCH_CONCURRENCY, TIMESERIES_BATCH_SIZE } from "@/lib/time-series-batch";
 import { emptyFilters, matchesMembership, matchesRanges, rangeBound } from "@/lib/list-filters";
@@ -23,10 +23,12 @@ import {
   analyzeUpcomingArbitrage,
   analyzeTimeArbitrage,
   calculateUpcomingTradePlan,
+  evaluateLatestInstantPriceCheck,
   formatLocalArbitrageTime,
   formatLocalTimeContext,
   formatTimeArbitrageRange,
   getLocalTimeContext,
+  mapLatestInstantTransactions,
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
   upcomingTradeWindow,
@@ -228,13 +230,13 @@ export const Route = createFileRoute("/time-arbitrage")({
       {
         name: "description",
         content:
-          "Screen historical OSRS Grand Exchange buy and sell windows against current quotes and separate seven-day validation.",
+          "Screen historical OSRS Grand Exchange buy and sell windows against latest instant-buy and instant-sell transaction snapshots and separate seven-day validation.",
       },
       { property: "og:title", content: "OSRS Time-Arbitrage Screener" },
       {
         property: "og:description",
         content:
-          "Historical hourly patterns, current quote checks, and separate seven-day validation.",
+          "Historical hourly patterns, latest transaction snapshots, and separate seven-day validation.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -399,10 +401,7 @@ function TimeArbitragePage() {
             recentLow: item.recentLow ?? null,
             highTime: item.highTime,
             lowTime: item.lowTime,
-            currentBuyGp: item.low,
-            currentBuyTime: item.lowTime,
-            currentSellGp: item.high,
-            currentSellTime: item.highTime,
+            ...mapLatestInstantTransactions(item),
           },
         ];
       }),
@@ -512,13 +511,14 @@ function TimeArbitragePage() {
       <header className="mb-6">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold">
           <Clock3 className="h-4 w-4" />
-          Historical patterns · current quote checks
+          Historical patterns · latest transaction snapshots
         </div>
         <h1 className="font-display text-2xl font-bold sm:text-3xl">Time-Arbitrage Screener</h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
           Find historically cheaper buying windows and stronger selling windows, then compare that
-          plan with today’s quotes. Historical targets are estimates, not executable prices; the
-          seven-day validation period is kept separate from the training data.
+          plan with the latest instant-buy and instant-sell transaction prices. These are snapshots
+          of recent transactions, not standing executable prices. Historical targets are estimates,
+          not executable prices; the seven-day validation period is kept separate from training.
         </p>
       </header>
 
@@ -729,14 +729,14 @@ function TimeArbitragePage() {
           >
             <table className="w-full min-w-[2250px] border-separate border-spacing-0 text-sm">
               <caption className="sr-only">
-                Historical time-arbitrage opportunities and current quotes
+                Historical time-arbitrage opportunities and latest transaction snapshots
               </caption>
               <thead className="bg-muted text-xs text-muted-foreground">
                 <tr>
                   {[
                     "Item",
-                    "Current Buy",
-                    "Current Sell",
+                    "Latest Instant-Buy",
+                    "Latest Instant-Sell",
                     "Historical Target Buy",
                     "Historical Target Sell",
                     "Next Buy / Sell Window",
@@ -754,7 +754,7 @@ function TimeArbitragePage() {
                     <th
                       key={heading}
                       scope="col"
-                      className={`px-3 py-3 text-left font-medium ${heading === "Item" ? "sticky left-0 z-10 bg-muted" : ""}`}
+                      className={`px-3 py-3 text-left font-medium ${heading === "Item" ? "sticky left-0 z-10 w-32 min-w-32 max-w-32 bg-muted sm:w-56 sm:min-w-56 sm:max-w-none" : heading === "History Freshness" ? "w-40 min-w-40 max-w-40 whitespace-normal [overflow-wrap:anywhere] sm:w-auto sm:min-w-0 sm:max-w-none sm:whitespace-nowrap" : ""}`}
                     >
                       {heading}
                     </th>
@@ -781,8 +781,8 @@ function TimeArbitragePage() {
                         key={entry.id}
                         className="border-t border-border/60 odd:bg-muted/20 hover:bg-accent/50"
                       >
-                        <td className="sticky left-0 z-[1] min-w-56 bg-card px-3 py-3">
-                          <div className="flex items-center gap-2">
+                        <td className="sticky left-0 z-[1] w-32 min-w-32 max-w-32 bg-card px-3 py-3 sm:w-56 sm:min-w-56 sm:max-w-none">
+                          <div className="flex min-w-0 items-center gap-2">
                             <img
                               src={iconUrl(entry.icon)}
                               alt=""
@@ -790,12 +790,12 @@ function TimeArbitragePage() {
                             />
                             <a
                               href={`/item/${slugify(entry.name)}`}
-                              className="font-medium text-gold hover:underline"
+                              className="min-w-0 font-medium text-gold hover:underline [overflow-wrap:anywhere]"
                             >
                               {entry.name}
                             </a>
                           </div>
-                          <div className="ml-9 mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                          <div className="ml-0 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground sm:ml-9 sm:flex-nowrap">
                             <span>{entry.members ? "Members" : "F2P"}</span>
                             <Button
                               type="button"
@@ -812,21 +812,21 @@ function TimeArbitragePage() {
                             </Button>
                           </div>
                         </td>
-                        <QuoteCell
-                          price={entry.currentBuyGp}
-                          timestamp={entry.currentBuyTime}
+                        <LatestTransactionCell
+                          price={entry.latestInstantBuyGp}
+                          timestamp={entry.latestInstantBuyTime}
                           nowMs={nowMs}
                           timeZone={timeZone}
                           locale={locale}
-                          label="Current buy quote"
+                          label="Latest instant-buy transaction price"
                         />
-                        <QuoteCell
-                          price={entry.currentSellGp}
-                          timestamp={entry.currentSellTime}
+                        <LatestTransactionCell
+                          price={entry.latestInstantSellGp}
+                          timestamp={entry.latestInstantSellTime}
                           nowMs={nowMs}
                           timeZone={timeZone}
                           locale={locale}
-                          label="Current sell quote"
+                          label="Latest instant-sell transaction price"
                         />
                         <td className="whitespace-nowrap px-3 py-3 font-mono">
                           {fmt(entry.profile.targetBuyGp)} gp
@@ -885,7 +885,7 @@ function TimeArbitragePage() {
                             {fmt(entry.profile.validationMeanNetGp)} gp/window
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 text-xs">
+                        <td className="w-40 min-w-40 max-w-40 whitespace-normal px-3 py-3 text-xs [overflow-wrap:anywhere] sm:w-auto sm:min-w-0 sm:max-w-none sm:whitespace-nowrap">
                           {formatTradeAge(Date.parse(entry.profile.historyUpdatedAt) / 1000, nowMs)}
                           <span className="mt-1 block text-muted-foreground">
                             {formatLocalArbitrageTime(
@@ -1078,7 +1078,7 @@ function TimeArbitragePage() {
   );
 }
 
-function QuoteCell({
+function LatestTransactionCell({
   price,
   timestamp,
   nowMs,
@@ -1100,7 +1100,7 @@ function QuoteCell({
       {price != null && Number.isFinite(price) && price > 0 ? `${fmt(price)} gp` : "unknown"}
       <span className="mt-1 block font-sans text-xs text-muted-foreground">
         {validTimestamp == null
-          ? "Quote time unknown"
+          ? "Transaction time unknown"
           : `${formatLocalArbitrageTime(validTimestamp * 1000, timeZone, locale, true)} · ${formatTradeAge(validTimestamp, nowMs)} (${timeZone})`}
       </span>
       <span className="sr-only">{label}</span>
@@ -1134,31 +1134,19 @@ function TradePlan({
     plan.quantity > 0
       ? knownValidationVolumes.filter((volume) => volume >= plan.quantity).length
       : 0;
-  const currentBuy =
-    entry.currentBuyGp != null && Number.isFinite(entry.currentBuyGp) && entry.currentBuyGp > 0
-      ? entry.currentBuyGp
-      : null;
-  const currentSell =
-    entry.currentSellGp != null && Number.isFinite(entry.currentSellGp) && entry.currentSellGp > 0
-      ? entry.currentSellGp
-      : null;
-  const currentNet =
-    currentBuy != null && currentSell != null
-      ? currentSell - currentBuy - geTax(currentSell)
-      : null;
-  const quotesMeetTargets =
-    currentBuy != null &&
-    currentSell != null &&
-    currentBuy <= profile.targetBuyGp &&
-    currentSell >= profile.targetSellGp;
-  const quoteTimestamps = [entry.currentBuyTime, entry.currentSellTime].filter(
+  const latestPriceCheck = evaluateLatestInstantPriceCheck(
+    entry,
+    profile.targetBuyGp,
+    profile.targetSellGp,
+  );
+  const transactionTimestamps = [entry.latestInstantBuyTime, entry.latestInstantSellTime].filter(
     (timestamp): timestamp is number =>
       timestamp != null && Number.isFinite(timestamp) && timestamp > 0,
   );
-  const quotesStale =
+  const transactionsStale =
     nowMs != null &&
-    quoteTimestamps.length > 0 &&
-    quoteTimestamps.some((timestamp) => nowMs - timestamp * 1000 > 60 * 60 * 1000);
+    transactionTimestamps.length > 0 &&
+    transactionTimestamps.some((timestamp) => nowMs - timestamp * 1000 > 60 * 60 * 1000);
   const trainingRange = formatTimeArbitrageRange(
     profile.trainingStart,
     profile.trainingEnd,
@@ -1319,30 +1307,33 @@ function TradePlan({
           </div>
 
           <div className="rounded border border-border/70 bg-background/50 p-3">
-            <h4 className="text-sm font-semibold">Current-price check</h4>
-            {currentNet == null ? (
+            <h4 className="text-sm font-semibold">Latest transaction price check</h4>
+            {latestPriceCheck.netAfterTaxGp == null ? (
               <p role="status" className="mt-1 text-sm text-muted-foreground">
-                Unknown: one or both current quote prices are unavailable, so the historical plan
-                cannot be checked against today’s quotes.
+                Unknown: one or both latest transaction prices are unavailable, so the historical
+                plan cannot be compared with recent instant-buy/sell transactions.
               </p>
             ) : (
               <p
                 role="status"
-                className={`mt-1 text-sm ${quotesMeetTargets && currentNet > 0 ? "text-up" : "text-gold"}`}
+                className={`mt-1 text-sm ${latestPriceCheck.meetsHistoricalTargets && latestPriceCheck.netAfterTaxGp > 0 ? "text-up" : "text-gold"}`}
               >
-                {quotesMeetTargets && currentNet > 0
-                  ? "Both current quote prices meet or improve on the historical targets."
-                  : "Current quotes do not meet both historical target prices."}{" "}
-                Current quote spread after GE tax: {fmt(currentNet)} gp/item.
+                {latestPriceCheck.meetsHistoricalTargets && latestPriceCheck.netAfterTaxGp > 0
+                  ? "The latest instant-buy and instant-sell transaction prices meet or improve on the historical targets."
+                  : "The latest instant-buy/sell transaction prices do not meet both historical target prices."}{" "}
+                Latest transaction spread after GE tax: {fmt(latestPriceCheck.netAfterTaxGp)}{" "}
+                gp/item.
               </p>
             )}
-            {quotesStale && (
+            {transactionsStale && (
               <p className="mt-1 text-xs text-gold">
-                At least one quote timestamp is over one hour old; treat this quote check as stale.
+                At least one transaction timestamp is over one hour old; treat this snapshot
+                comparison as stale.
               </p>
             )}
             <p className="mt-1 text-xs text-muted-foreground">
-              Quote comparison is a snapshot, not evidence that offers will fill. Recent 5m volume:{" "}
+              These are latest transaction snapshots, not standing executable prices or evidence
+              that offers will fill. Recent 5m volume:{" "}
               {entry.recentVolume == null
                 ? "unknown"
                 : `${entry.recentVolume.toLocaleString()} items`}
