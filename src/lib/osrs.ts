@@ -1,5 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import { getMarket, type MarketItem } from "./osrs.functions";
+import { geTax } from "./ge-tax";
+
+export { geTax };
 
 export const marketQuery = queryOptions({
   queryKey: ["market"],
@@ -17,10 +20,6 @@ export const slugify = (n: string) =>
 
 export const iconUrl = (icon: string) =>
   `https://oldschool.runescape.wiki/images/${encodeURIComponent(icon.replace(/ /g, "_"))}`;
-
-/** GE tax: 2% of sell price, capped at 5m, items sold under 50gp exempt. */
-export const geTax = (sell: number) =>
-  sell < 50 ? 0 : Math.min(Math.floor(sell * 0.02), 5_000_000);
 
 export function breakEvenSellPrice(buy: number) {
   if (!Number.isFinite(buy) || buy < 0) return null;
