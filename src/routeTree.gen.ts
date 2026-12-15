@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as RecipesRouteImport } from './routes/recipes'
+import { Route as TimeArbitrageRouteImport } from './routes/time-arbitrage'
 import { Route as ItemSlugRouteImport } from './routes/item.$slug'
 import { Route as ApiPublicAlchRouteImport } from './routes/api/public/alch'
 import { Route as ApiPublicAlertsRouteImport } from './routes/api/public/alerts'
@@ -27,6 +28,11 @@ const IndexRoute = IndexRouteImport.update({
 const RecipesRoute = RecipesRouteImport.update({
   id: '/recipes',
   path: '/recipes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TimeArbitrageRoute = TimeArbitrageRouteImport.update({
+  id: '/time-arbitrage',
+  path: '/time-arbitrage',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ItemSlugRoute = ItemSlugRouteImport.update({
@@ -68,6 +74,7 @@ const ApiPublicRecommendationRoute = ApiPublicRecommendationRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
+  '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
@@ -79,6 +86,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
+  '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
@@ -91,6 +99,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/recipes': typeof RecipesRoute
+  '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
@@ -104,6 +113,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/recipes'
+    | '/time-arbitrage'
     | '/item/$slug'
     | '/api/public/alch'
     | '/api/public/alerts'
@@ -115,6 +125,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/recipes'
+    | '/time-arbitrage'
     | '/item/$slug'
     | '/api/public/alch'
     | '/api/public/alerts'
@@ -126,6 +137,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/recipes'
+    | '/time-arbitrage'
     | '/item/$slug'
     | '/api/public/alch'
     | '/api/public/alerts'
@@ -138,6 +150,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   RecipesRoute: typeof RecipesRoute
+  TimeArbitrageRoute: typeof TimeArbitrageRoute
   ItemSlugRoute: typeof ItemSlugRoute
   ApiPublicAlchRoute: typeof ApiPublicAlchRoute
   ApiPublicAlertsRoute: typeof ApiPublicAlertsRoute
@@ -161,6 +174,13 @@ declare module '@tanstack/react-router' {
       path: '/recipes'
       fullPath: '/recipes'
       preLoaderRoute: typeof RecipesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/time-arbitrage': {
+      id: '/time-arbitrage'
+      path: '/time-arbitrage'
+      fullPath: '/time-arbitrage'
+      preLoaderRoute: typeof TimeArbitrageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/item/$slug': {
@@ -218,6 +238,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RecipesRoute: RecipesRoute,
+  TimeArbitrageRoute: TimeArbitrageRoute,
   ItemSlugRoute: ItemSlugRoute,
   ApiPublicAlchRoute: ApiPublicAlchRoute,
   ApiPublicAlertsRoute: ApiPublicAlertsRoute,
