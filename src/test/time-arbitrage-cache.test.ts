@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import {
+  createCachedUpcomingProfile,
+  parseUpcomingProfileCache,
+  serializeUpcomingProfileCache,
+  TIME_ARBITRAGE_CACHE_TTL,
+  type UpcomingProfileCache,
+} from "@/lib/time-arbitrage-cache";
+
+const ready = {
+  status: "ready" as const,
+  profile: {
+    buyHourUtc: 2,
+    sellHourUtc: 10,
+    targetBuyGp: 100,
+    targetSellGp: 300,
+    netProfitGp: 194,
+    roiPercent: 194,
+    averageBuyHourVolume: 20,
+    cycleQuantity: 10,
+    cycleProfitGp: 1_940,
+    validationNetProfitGp: 10_000,
+    positiveDays: 6,
+    validationDays: 7 as const,
+  },
+};
+
+describe("upcoming profile cache", () => {
+  it("round-trips valid profiles while excluding expired or malformed entries", () => {
+    const now = 1_000_000;
+    const cache: UpcomingProfileCache = { valid: createCachedUpcomingProfile(ready, now) };
+    const raw = JSON.stringify({
+      version: 1,
+      entries: {
+        ...cache,
+        expired: { expiresAt: now, analysis: ready },
+        malformed: {
+          expiresAt: now + TIME_ARBITRAGE_CACHE_TTL,
+          analysis: { status: "ready", profile: { ...ready.profile, buyHourUtc: 24 } },
+        },
+      },
+    });
+
+    const parsed = parseUpcomingProfileCache(raw, now);
+    expect(parsed).toEqual({ valid: cache["valid"] });
+    expect(parseUpcomingProfileCache(serializeUpcomingProfileCache(cache), now)).toEqual(cache);
+  });
+
+  it("rejects unknown cache versions and invalid JSON without throwing", () => {
+    expect(parseUpcomingProfileCache('{"version":2,"entries":{}}')).toEqual({});
+    expect(parseUpcomingProfileCache("{")).toEqual({});
+    expect(parseUpcomingProfileCache(null)).toEqual({});
+  });
+});

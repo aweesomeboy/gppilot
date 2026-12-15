@@ -3,7 +3,11 @@ import {
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
   getLocalTimeContext,
+  analyzeUpcomingArbitrage,
+  prefilterUpcomingCandidates,
+  rankUpcomingSuggestions,
   rankTimeArbitrageItems,
+  upcomingTimingSignal,
   type TimeArbitrageAnalysis,
   type HourlyMarketPoint,
 } from "@/lib/time-arbitrage";
@@ -57,6 +61,32 @@ function readyAnalysis(
     },
     hourlyTraining: [],
   };
+}
+
+const upcomingNow = Date.UTC(2026, 0, 31, 12);
+const upcomingStart = Date.UTC(2026, 0, 1) / 1000;
+
+function upcomingHistory(
+  buyHour = 2,
+  sellHour = 10,
+  losingValidationDays: number[] = [],
+  outliers = false,
+): HourlyMarketPoint[] {
+  return Array.from({ length: 31 * 24 }, (_, index) => {
+    const timestamp = upcomingStart + index * HOUR;
+    const day = Math.floor(index / 24);
+    const hour = new Date(timestamp * 1000).getUTCHours();
+    const validationDay = day - 23;
+    const losingDay = day >= 23 && losingValidationDays.includes(validationDay);
+    return {
+      timestamp,
+      avgHighPrice:
+        hour === sellHour ? (losingDay ? 50 : outliers && day === 0 ? 10_000 : 300) : 100,
+      avgLowPrice: hour === buyHour ? (outliers && day === 0 ? 5_000 : 100) : 500,
+      highPriceVolume: hour === buyHour ? 10 : 10,
+      lowPriceVolume: hour === buyHour ? 10 : 10,
+    };
+  });
 }
 
 describe("time-of-day arbitrage analysis", () => {
@@ -233,5 +263,136 @@ describe("time-of-day arbitrage analysis", () => {
     if (result.status === "no-positive-pattern") {
       expect(result.bestTraining.training.meanNetGp).toBeLessThan(0);
     }
+  });
+
+  it("prefilters candidates using daily volume, 24-hour price, and a known four-hour limit", () => {
+    const items = [
+      {
+        id: 1,
+        name: "Eligible",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 3_000,
+        lowVol: 2_000,
+        avgHigh: 600,
+        avgLow: 400,
+      },
+      {
+        id: 2,
+        name: "Too quiet",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 2_499,
+        lowVol: 2_500,
+        avgHigh: 1_000,
+        avgLow: 1_000,
+      },
+      {
+        id: 3,
+        name: "Too cheap",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 3_000,
+        lowVol: 2_000,
+        avgHigh: 499,
+        avgLow: 499,
+      },
+      {
+        id: 4,
+        name: "Unknown limit",
+        icon: "",
+        members: false,
+        limit: null,
+        highVol: 3_000,
+        lowVol: 2_000,
+        avgHigh: 1_000,
+        avgLow: 1_000,
+      },
+    ];
+
+    expect(prefilterUpcomingCandidates(items).map(({ id }) => id)).toEqual([1]);
+  });
+
+  it("uses UTC-hour medians, withstands isolated outliers, and caps cycle quantity by limit", () => {
+    const result = analyzeUpcomingArbitrage(upcomingHistory(2, 10, [], true), 5, upcomingNow);
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.profile).toMatchObject({
+      buyHourUtc: 2,
+      sellHourUtc: 10,
+      targetBuyGp: 100,
+      targetSellGp: 300,
+      netProfitGp: 194,
+      cycleQuantity: 5,
+      cycleProfitGp: 970,
+      positiveDays: 7,
+      validationDays: 7,
+    });
+  });
+
+  it("supports sell-hour pairs that wrap across UTC midnight", () => {
+    const result = analyzeUpcomingArbitrage(upcomingHistory(22, 1), 100, upcomingNow);
+
+    expect(result.status).toBe("ready");
+    if (result.status === "ready")
+      expect(result.profile).toMatchObject({ buyHourUtc: 22, sellHourUtc: 1 });
+  });
+
+  it("requires at least five profitable validation days", () => {
+    const fiveWins = analyzeUpcomingArbitrage(upcomingHistory(2, 10, [5, 6]), 100, upcomingNow);
+    const fourWins = analyzeUpcomingArbitrage(upcomingHistory(2, 10, [4, 5, 6]), 100, upcomingNow);
+
+    expect(fiveWins.status).toBe("ready");
+    expect(fourWins).toMatchObject({ status: "excluded", reason: "no-profitable-validation" });
+  });
+
+  it("labels UTC timing windows and ranks near-term buy signals before later ones", () => {
+    const now = Date.parse("2026-06-15T10:30:00.000Z");
+    expect(upcomingTimingSignal(10, 12, now)).toMatchObject({
+      signal: "buy-now",
+      label: "BUY NOW",
+    });
+    expect(upcomingTimingSignal(14, 16, now)).toMatchObject({
+      signal: "buy-in",
+      label: "BUY IN 4h",
+    });
+    expect(upcomingTimingSignal(18, 9, now).signal).toBe("upcoming");
+    expect(upcomingTimingSignal(16, 10, now).signal).toBe("sell-window");
+
+    const soonProfile = analyzeUpcomingArbitrage(upcomingHistory(10, 18), 100, upcomingNow);
+    const laterProfile = analyzeUpcomingArbitrage(upcomingHistory(12, 20), 100, upcomingNow);
+    expect(soonProfile.status).toBe("ready");
+    expect(laterProfile.status).toBe("ready");
+    if (soonProfile.status !== "ready" || laterProfile.status !== "ready") return;
+    const ranked = rankUpcomingSuggestions(
+      [
+        {
+          id: 2,
+          name: "Later",
+          icon: "",
+          members: false,
+          dailyVolume: 5_000,
+          limit: 100,
+          analysis: laterProfile,
+        },
+        {
+          id: 1,
+          name: "Soon",
+          icon: "",
+          members: false,
+          dailyVolume: 5_000,
+          limit: 100,
+          analysis: soonProfile,
+        },
+      ],
+      Date.parse("2026-06-15T08:30:00.000Z"),
+      null,
+    );
+    expect(ranked.map(({ id }) => id)).toEqual([1, 2]);
+    expect(ranked[0]?.signal).toBe("buy-in");
   });
 });

@@ -3,87 +3,143 @@ import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/
 import { useEffect, useMemo, useState } from "react";
 import { Clock3, Search, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ListFilters, type FilterField, type FilterPreset } from "@/components/ListFilters";
 import { fmt, iconUrl, marketQuery } from "@/lib/osrs";
 import { getTimeseries } from "@/lib/osrs.functions";
+import { emptyFilters, matchesMembership, matchesRanges, rangeBound } from "@/lib/list-filters";
 import {
+  analyzeUpcomingArbitrage,
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
   getLocalTimeContext,
-  rankTimeArbitrageItems,
+  prefilterUpcomingCandidates,
+  rankUpcomingSuggestions,
   type LocalTimeContext,
+  type UpcomingAnalysis,
   type TimeArbitrageAnalysis,
 } from "@/lib/time-arbitrage";
+import {
+  createCachedUpcomingProfile,
+  parseUpcomingProfileCache,
+  serializeUpcomingProfileCache,
+  TIME_ARBITRAGE_CACHE_KEY,
+  TIME_ARBITRAGE_CACHE_TTL,
+  type UpcomingProfileCache,
+} from "@/lib/time-arbitrage-cache";
 import type { MarketItem } from "@/lib/osrs.functions";
 
-const MAX_RANKED_ITEMS = 8;
 const HISTORY_CONCURRENCY = 2;
-
-function observedVolume(item: MarketItem, hasRecentVolume: boolean) {
-  return hasRecentVolume ? (item.recentVolume ?? 0) : item.highVol + item.lowVol;
-}
+const UPCOMING_FILTER_FIELDS: FilterField[] = [
+  { key: "cash", label: "Cash Stack", unit: "gp" },
+  { key: "winRate", label: "Min Win Rate", unit: "/7" },
+  { key: "windowHours", label: "Window Timing", unit: "hours" },
+];
+const UPCOMING_FILTER_PRESETS: FilterPreset[] = [
+  {
+    key: "cash",
+    label: "Cash Stack",
+    side: "max",
+    options: [
+      ["Any", ""],
+      ["1M", "1000000"],
+      ["5M", "5000000"],
+      ["20M", "20000000"],
+      ["100M", "100000000"],
+    ],
+  },
+  {
+    key: "winRate",
+    label: "Min Win Rate",
+    side: "min",
+    options: [
+      ["5/7", "5"],
+      ["6/7", "6"],
+      ["7/7", "7"],
+    ],
+  },
+  {
+    key: "windowHours",
+    label: "Window Timing",
+    side: "max",
+    options: [
+      ["Next 3 Hours", "3"],
+      ["Next 6 Hours", "6"],
+      ["All 24h", "24"],
+    ],
+  },
+];
 
 const historyQuery = (id: number) =>
   queryOptions({
     queryKey: ["time-arbitrage", id],
     queryFn: () => getTimeseries({ data: { id, step: "1h" } }),
-    staleTime: 60_000,
+    staleTime: TIME_ARBITRAGE_CACHE_TTL,
   });
 
-type RankedHistoryResult = {
+type UpcomingScanEntry = {
   id: number;
-  name: string;
-  observedVolume: number;
-  analysis?: TimeArbitrageAnalysis;
+  analysis?: UpcomingAnalysis;
   error?: string;
 };
 
-async function loadRankedHistories(
-  items: MarketItem[],
+type UpcomingScanResult = {
+  entries: UpcomingScanEntry[];
+  cacheUpdates: UpcomingProfileCache;
+};
+
+async function loadUpcomingProfiles(
+  items: Array<Pick<MarketItem, "id" | "limit">>,
   queryClient: ReturnType<typeof useQueryClient>,
   nowMs: number,
-  hasRecentVolume: boolean,
-): Promise<RankedHistoryResult[]> {
-  const results: RankedHistoryResult[] = new Array(items.length);
-  let nextIndex = 0;
-  const workers = Array.from({ length: Math.min(HISTORY_CONCURRENCY, items.length) }, async () => {
-    while (nextIndex < items.length) {
-      const index = nextIndex++;
-      const item = items[index]!;
-      try {
-        const points = await queryClient.fetchQuery(historyQuery(item.id));
-        results[index] = {
-          id: item.id,
-          name: item.name,
-          observedVolume: observedVolume(item, hasRecentVolume),
-          analysis: analyzeTimeArbitrage(points, nowMs),
-        };
-      } catch (error) {
-        results[index] = {
-          id: item.id,
-          name: item.name,
-          observedVolume: observedVolume(item, hasRecentVolume),
-          error: error instanceof Error ? error.message : "Price history request failed",
-        };
-      }
-    }
+  cachedProfiles: UpcomingProfileCache,
+): Promise<UpcomingScanResult> {
+  const results: UpcomingScanEntry[] = new Array(items.length);
+  const cacheUpdates: UpcomingProfileCache = {};
+  const pendingIndices: number[] = [];
+  items.forEach((item, index) => {
+    const cached = cachedProfiles[String(item.id)];
+    if (cached && cached.expiresAt > nowMs)
+      results[index] = { id: item.id, analysis: cached.analysis };
+    else pendingIndices.push(index);
   });
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(HISTORY_CONCURRENCY, pendingIndices.length) },
+    async () => {
+      while (nextIndex < pendingIndices.length) {
+        const index = pendingIndices[nextIndex++]!;
+        const item = items[index]!;
+        try {
+          const points = await queryClient.fetchQuery(historyQuery(item.id));
+          const analysis = analyzeUpcomingArbitrage(points, item.limit, nowMs);
+          results[index] = { id: item.id, analysis };
+          cacheUpdates[String(item.id)] = createCachedUpcomingProfile(analysis, nowMs);
+        } catch (error) {
+          results[index] = {
+            id: item.id,
+            error: error instanceof Error ? error.message : "Price history request failed",
+          };
+        }
+      }
+    },
+  );
   await Promise.all(workers);
-  return results;
+  return { entries: results, cacheUpdates };
 }
 
 export const Route = createFileRoute("/time-arbitrage")({
   head: () => ({
     meta: [
-      { title: "OSRS Time-of-Day Arbitrage Explorer — Flipstone" },
+      { title: "OSRS Upcoming Time-Arbitrage Suggestions — Flipstone" },
       {
         name: "description",
         content:
-          "Explore historically tested OSRS Grand Exchange buy and sell hours, ranked by your local time and observed holdout results.",
+          "Browse upcoming OSRS Grand Exchange buy windows backed by median hourly prices and seven-day validation.",
       },
-      { property: "og:title", content: "OSRS Time-of-Day Arbitrage Explorer" },
+      { property: "og:title", content: "OSRS Upcoming Time-Arbitrage Suggestions" },
       {
         property: "og:description",
-        content: "Evidence-based hourly price pattern analysis with historical holdout results.",
+        content: "Historically measured hourly buy windows with seven-day validation.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -114,61 +170,124 @@ function TimeArbitragePage() {
   const [selected, setSelected] = useState<MarketItem | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [profileCache, setProfileCache] = useState<UpcomingProfileCache>({});
+  const [profileCacheReady, setProfileCacheReady] = useState(false);
+  const [cacheError, setCacheError] = useState("");
+  const [filters, setFilters] = useState(() => {
+    const initial = emptyFilters();
+    initial.ranges = {
+      winRate: { min: "5", max: "" },
+      windowHours: { min: "", max: "3" },
+    };
+    return initial;
+  });
+
   useEffect(() => {
     const updateTime = () => setNowMs(Date.now());
     updateTime();
     const interval = window.setInterval(updateTime, 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    try {
+      setProfileCache(parseUpcomingProfileCache(localStorage.getItem(TIME_ARBITRAGE_CACHE_KEY)));
+    } catch {
+      setCacheError("Browser storage is unavailable; hourly profiles will not persist.");
+    }
+    setProfileCacheReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!profileCacheReady || cacheError) return;
+    try {
+      localStorage.setItem(TIME_ARBITRAGE_CACHE_KEY, serializeUpcomingProfileCache(profileCache));
+    } catch {
+      setCacheError("Browser storage is unavailable; hourly profiles will not persist.");
+    }
+  }, [profileCache, profileCacheReady, cacheError]);
+
   const localContext = useMemo(
     () => (nowMs == null ? null : getLocalTimeContext(nowMs, timeZone)),
     [nowMs, timeZone],
   );
+  const cashRange = filters.ranges["cash"];
+  const cashMax = cashRange?.max ?? "";
+  const cashMin = cashRange?.min ?? "";
+  const parsedCash = rangeBound(cashMax) ?? rangeBound(cashMin);
+  const cashInvalid =
+    (cashMax.trim() !== "" && rangeBound(cashMax) == null) ||
+    (cashMin.trim() !== "" && rangeBound(cashMin) == null) ||
+    (parsedCash != null && parsedCash < 0);
+  const cash = cashInvalid || parsedCash == null ? null : Math.floor(parsedCash);
   const searchResults = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (term.length < 2) return [];
     return data.items.filter((item) => item.name.toLowerCase().includes(term)).slice(0, 8);
   }, [data.items, query]);
-  const hasRecentVolume = data.items.some(
-    (item) => item.recentVolume != null && item.recentVolume > 0,
+  const candidates = useMemo(() => prefilterUpcomingCandidates(data.items), [data.items]);
+  const candidateIds = useMemo(() => candidates.map((item) => item.id), [candidates]);
+  const cachedPreview = useMemo<UpcomingScanResult>(
+    () => ({
+      entries: candidates.flatMap((item) => {
+        const cached = profileCache[String(item.id)];
+        return cached && cached.expiresAt > (nowMs ?? Date.now())
+          ? [{ id: item.id, analysis: cached.analysis }]
+          : [];
+      }),
+      cacheUpdates: {},
+    }),
+    [candidates, profileCache, nowMs],
   );
-  const rankedItems = useMemo(() => {
-    return [...data.items]
-      .filter((item) => observedVolume(item, hasRecentVolume) > 0)
-      .sort(
-        (a, b) =>
-          observedVolume(b, hasRecentVolume) - observedVolume(a, hasRecentVolume) ||
-          (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
-          a.id - b.id,
-      )
-      .slice(0, MAX_RANKED_ITEMS);
-  }, [data.items, hasRecentVolume]);
-  const rankedIds = useMemo(() => rankedItems.map((item) => item.id), [rankedItems]);
-  const rankedHistory = useQuery({
-    queryKey: ["time-arbitrage-ranked-history", rankedIds, hasRecentVolume],
-    queryFn: () =>
-      loadRankedHistories(rankedItems, queryClient, nowMs ?? Date.now(), hasRecentVolume),
-    enabled: localContext != null && rankedItems.length > 0,
-    staleTime: 60_000,
+  const upcomingScan = useQuery({
+    queryKey: ["time-arbitrage-upcoming", candidateIds],
+    queryFn: () => loadUpcomingProfiles(candidates, queryClient, nowMs ?? Date.now(), profileCache),
+    enabled: profileCacheReady && localContext != null && candidates.length > 0,
+    staleTime: TIME_ARBITRAGE_CACHE_TTL,
+    ...(profileCacheReady ? { placeholderData: cachedPreview } : {}),
   });
+  useEffect(() => {
+    const updates = upcomingScan.data?.cacheUpdates;
+    if (updates && Object.keys(updates).length > 0)
+      setProfileCache((current) => ({ ...current, ...updates }));
+  }, [upcomingScan.data]);
   const itemById = useMemo(() => new Map(data.items.map((item) => [item.id, item])), [data.items]);
-  const rankedByTime = useMemo(() => {
-    if (!rankedHistory.data || localContext == null) return [];
-    return rankTimeArbitrageItems(
-      rankedHistory.data.flatMap((entry) => {
-        if (!entry.analysis) return [];
+  const rankedSuggestions = useMemo(() => {
+    if (!upcomingScan.data || nowMs == null) return [];
+    return rankUpcomingSuggestions(
+      upcomingScan.data.entries.flatMap((entry) => {
         const item = itemById.get(entry.id);
+        if (!item || !entry.analysis) return [];
         return [
           {
-            ...entry,
+            id: item.id,
+            name: item.name,
+            icon: item.icon,
+            members: item.members,
+            dailyVolume: item.highVol + item.lowVol,
+            limit: item.limit,
             analysis: entry.analysis,
-            observedVolume: item ? observedVolume(item, hasRecentVolume) : entry.observedVolume,
           },
         ];
       }),
-      localContext.timestamp,
+      nowMs,
+      cash,
     );
-  }, [rankedHistory.data, localContext, itemById, hasRecentVolume]);
+  }, [upcomingScan.data, nowMs, itemById, cash]);
+  const visibleSuggestions = useMemo(() => {
+    if (cashInvalid) return [];
+    const opportunityRanges = Object.fromEntries(
+      Object.entries(filters.ranges).filter(([key]) => key !== "cash"),
+    );
+    return rankedSuggestions.filter(
+      (entry) =>
+        matchesMembership(entry.members, filters.membership) &&
+        matchesRanges(
+          { winRate: entry.profile.positiveDays, windowHours: entry.hoursUntilBuy },
+          opportunityRanges,
+        ),
+    );
+  }, [rankedSuggestions, cashInvalid, filters]);
   const series = useQuery({ ...historyQuery(selected?.id ?? 1), enabled: selected != null });
   const analysis = useMemo(
     () => (selected && series.data ? analyzeTimeArbitrage(series.data) : null),
@@ -180,25 +299,34 @@ function TimeArbitragePage() {
       <header className="mb-6">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gold">
           <Clock3 className="h-4 w-4" />
-          Historical analysis
+          Upcoming suggestions
         </div>
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">Time-of-day arbitrage</h1>
+        <h1 className="font-display text-2xl font-bold sm:text-3xl">
+          Upcoming Time-Arbitrage Suggestions
+        </h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          Find a recurring UTC-hour schedule for one item. GP Pilot picks the buy and sell hours
-          from an earlier week, then checks that unchanged schedule against the following seven days
-          of observed prices.
+          Find items whose historically measured buy window is approaching. Suggestions use median
+          hourly prices from days 8–30, then validate the unchanged schedule against seven recent
+          UTC days before showing it.
         </p>
       </header>
 
       <section
-        aria-labelledby="local-ranking-title"
+        aria-labelledby="upcoming-suggestions-title"
         className="mb-5 rounded-lg border border-border bg-card p-4"
       >
-        <div className="flex items-center gap-2">
-          <Clock3 className="h-4 w-4 text-gold" aria-hidden="true" />
-          <h2 id="local-ranking-title" className="font-semibold">
-            Time-matched item ranking
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock3 className="h-4 w-4 text-gold" aria-hidden="true" />
+            <h2 id="upcoming-suggestions-title" className="font-semibold">
+              Upcoming Time-Arbitrage Opportunities
+            </h2>
+          </div>
+          {nowMs != null && (
+            <span className="text-xs text-muted-foreground">
+              Current time: {new Date(nowMs).toISOString().slice(11, 16)} UTC
+            </span>
+          )}
         </div>
         {localContext ? (
           <p role="status" className="mt-2 text-sm text-muted-foreground">
@@ -210,99 +338,204 @@ function TimeArbitragePage() {
           </p>
         )}
         <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-          We check the eight most active items using observed five-minute volume (24-hour volume if
-          no five-minute activity is observed), then rank supported historical patterns by the next
-          buy-hour window, holdout win rate, and net gp. The holdout covers one week; it is not
-          enough evidence for weekday or month/season-specific boosts, so those calendar details are
-          shown for context only. This ranks past observations, not forecasts or guaranteed
-          fills/earnings.
+          Only items with at least 5,000 observed trades/day, a 24h average price of at least 500
+          gp, and a known 4h limit are scanned. Training medians use avgLowPrice for the target buy
+          and avgHighPrice for the target sell, at least two UTC hours apart. Cycle quantity is
+          capped by both the 4h limit and average hourly volume at the buy hour. Net profit includes
+          the 2% GE tax (floored per item, exempt below 50 gp, capped at 5M). Seven-day validation
+          requires at least 5 profitable days and positive total net.
         </p>
-        {localContext && rankedItems.length === 0 && (
-          <p role="status" className="mt-4 text-sm text-muted-foreground">
-            No items have observed trading volume in the current market snapshot.
+        {cacheError && (
+          <p role="status" className="mt-2 text-xs text-gold">
+            {cacheError}
           </p>
         )}
-        {rankedHistory.isLoading && (
-          <p role="status" className="mt-4 text-sm text-muted-foreground">
-            Checking hourly histories for the most active items…
+        {cashInvalid && (
+          <p role="alert" className="mt-2 text-xs text-down">
+            Enter a non-negative cash stack.
           </p>
         )}
-        {rankedHistory.isError && (
+
+        <ListFilters
+          value={filters}
+          onChange={setFilters}
+          fields={UPCOMING_FILTER_FIELDS}
+          presets={UPCOMING_FILTER_PRESETS}
+          count={visibleSuggestions.length}
+          showProfitable={false}
+        />
+
+        <p className="mt-3 text-xs text-muted-foreground">
+          {candidates.length.toLocaleString()} eligible items ·{" "}
+          {Object.keys(profileCache).length.toLocaleString()} hourly profiles cached for up to 1h ·
+          at most {HISTORY_CONCURRENCY} history requests at once
+        </p>
+        {localContext && candidates.length === 0 && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            No items meet the current price, volume, and buy-limit thresholds.
+          </p>
+        )}
+        {upcomingScan.isFetching && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            Analyzing eligible hourly histories
+            {upcomingScan.data?.entries.length
+              ? "; cached profiles are visible while new histories load…"
+              : "; filters will apply locally when analysis completes…"}
+          </p>
+        )}
+        {upcomingScan.isError && (
           <div
             role="alert"
             className="mt-4 rounded-md border border-down/40 bg-down/10 p-3 text-sm"
           >
-            The item ranking could not be loaded.{" "}
+            Upcoming suggestions could not be loaded.{" "}
             <Button
               variant="ghost"
               size="sm"
               className="text-gold underline"
-              onClick={() => rankedHistory.refetch()}
+              onClick={() => upcomingScan.refetch()}
             >
               Retry
             </Button>
           </div>
         )}
-        {rankedHistory.data && (
-          <>
-            {rankedHistory.data.some((entry) => entry.error) && (
-              <p role="status" className="mt-3 text-xs text-muted-foreground">
-                Could not load history for{" "}
-                {rankedHistory.data.filter((entry) => entry.error).length} item(s); remaining
-                results are still shown. Use item search to try another item.
-              </p>
-            )}
-            {rankedByTime.length > 0 ? (
-              <ol className="mt-3 divide-y divide-border/60 rounded-md border border-border/70">
-                {rankedByTime.map((entry) => {
-                  const item = itemById.get(entry.id);
-                  if (!item) return null;
-                  const localWindow = new Date(
-                    localContext!.timestamp + entry.hoursUntilBuyWindow * 60 * 60 * 1000,
-                  );
-                  const buyWindow =
-                    entry.hoursUntilBuyWindow === 0
-                      ? "Historical buy hour is now"
-                      : `Historical buy hour in ${entry.hoursUntilBuyWindow}h (${localWindow.toLocaleTimeString(
-                          undefined,
-                          {
-                            hour: "numeric",
-                            timeZone: localContext!.timeZone,
-                          },
-                        )} local)`;
+        {upcomingScan.data?.entries.some((entry) => entry.error) && (
+          <p role="status" className="mt-3 text-xs text-muted-foreground">
+            History unavailable for{" "}
+            {upcomingScan.data.entries.filter((entry) => entry.error).length} item(s); other results
+            remain available. Click Retry to rescan.
+          </p>
+        )}
+        {upcomingScan.data && visibleSuggestions.length > 0 && (
+          <div
+            role="region"
+            aria-label="Upcoming arbitrage suggestions table"
+            tabIndex={0}
+            className="mt-4 overflow-x-auto rounded-md border border-border"
+          >
+            <table className="w-full min-w-[980px] border-separate border-spacing-0 text-sm">
+              <caption className="sr-only">Upcoming Time-Arbitrage Opportunities</caption>
+              <thead className="sticky top-0 bg-muted/50 text-xs text-muted-foreground">
+                <tr>
+                  {[
+                    "Item",
+                    "Timing Signal",
+                    "Target Buy",
+                    "Target Sell",
+                    "Net Profit",
+                    "ROI",
+                    "Est. Cycle Profit",
+                    "7d Win Rate",
+                  ].map((heading) => (
+                    <th key={heading} scope="col" className="px-3 py-3 text-left font-medium">
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleSuggestions.map((entry) => {
+                  const timingClass =
+                    entry.signal === "buy-now"
+                      ? "bg-up/15 text-up"
+                      : entry.signal === "buy-in"
+                        ? "bg-gold/15 text-gold"
+                        : entry.signal === "sell-window"
+                          ? "bg-down/15 text-down"
+                          : "bg-muted text-muted-foreground";
                   return (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
+                    <tr
+                      key={entry.id}
+                      tabIndex={0}
+                      aria-label={`Load ${entry.name} in the hourly analyzer`}
+                      onClick={() => {
+                        const item = itemById.get(entry.id);
+                        if (item) {
                           setSelected(item);
                           setQuery("");
-                        }}
-                        className="flex min-h-14 w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <img src={iconUrl(item.icon)} alt="" className="h-6 w-6 object-contain" />
-                        <span className="font-medium">{item.name}</span>
-                        <span className="text-xs text-muted-foreground">{buyWindow}</span>
-                        <span className="ml-auto text-xs text-muted-foreground">
-                          Holdout {entry.analysis.test.positiveSamples}/
-                          {entry.analysis.test.samples} positive ·{" "}
-                          {fmt(entry.analysis.test.meanNetGp)} gp/trade
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          const item = itemById.get(entry.id);
+                          if (item) {
+                            setSelected(item);
+                            setQuery("");
+                          }
+                        }
+                      }}
+                      className="cursor-pointer border-t border-border/60 odd:bg-muted/20 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={iconUrl(entry.icon)}
+                            alt=""
+                            className="h-7 w-7 object-contain"
+                          />
+                          <span className="font-medium text-gold">{entry.name}</span>
+                        </div>
+                        <span className="ml-9 text-[10px] text-muted-foreground">
+                          {entry.members ? "Members" : "F2P"} · {entry.dailyVolume.toLocaleString()}{" "}
+                          trades/day
                         </span>
-                      </button>
-                    </li>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`whitespace-nowrap rounded px-2 py-1 text-xs font-semibold ${timingClass}`}
+                        >
+                          {entry.signalLabel}
+                        </span>
+                        <span className="mt-1 block whitespace-nowrap text-xs text-muted-foreground">
+                          Buy {hourLabel(entry.profile.buyHourUtc)} · Sell{" "}
+                          {hourLabel(entry.profile.sellHourUtc)} UTC
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono">
+                        {fmt(entry.profile.targetBuyGp)} gp
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono">
+                        {fmt(entry.profile.targetSellGp)} gp
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          Exit {hourLabel(entry.profile.sellHourUtc)} UTC
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono text-up">
+                        {fmt(entry.profile.netProfitGp)} gp
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono">
+                        {entry.profile.roiPercent.toFixed(1)}%
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono">
+                        {fmt(entry.cycleProfitGp)} gp
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {entry.estimatedQuantity.toLocaleString()} items
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono">
+                        {entry.profile.positiveDays}/7
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {((entry.profile.positiveDays / 7) * 100).toFixed(0)}%
+                        </span>
+                      </td>
+                    </tr>
                   );
                 })}
-              </ol>
-            ) : (
-              !rankedHistory.isLoading && (
-                <p role="status" className="mt-4 text-sm text-muted-foreground">
-                  No reliable positive held-out pattern was found in the most active items. Search
-                  for any item below to inspect its history.
-                </p>
-              )
-            )}
-          </>
+              </tbody>
+            </table>
+          </div>
         )}
+        {upcomingScan.data && visibleSuggestions.length === 0 && (
+          <p role="status" className="mt-4 text-sm text-muted-foreground">
+            No validated suggestions match these cash, membership, win-rate, and timing filters.
+          </p>
+        )}
+        <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+          Historical scenarios only: hourly averages are not executable quotes, observed volume is
+          not guaranteed liquidity, and recommendations do not guarantee fills or earnings. Click a
+          row to load its hourly history below.
+        </p>
       </section>
 
       <section className="mb-5 rounded-lg border border-border bg-card p-4">
