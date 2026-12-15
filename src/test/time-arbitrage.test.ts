@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { analyzeTimeArbitrage, type HourlyMarketPoint } from "@/lib/time-arbitrage";
+import {
+  analyzeTimeArbitrage,
+  formatTimeArbitrageRange,
+  type HourlyMarketPoint,
+} from "@/lib/time-arbitrage";
 
 const HOUR = 60 * 60;
 const start = Date.UTC(2026, 10, 1) / 1000;
@@ -22,6 +26,12 @@ function history(testSellPrice = 300): HourlyMarketPoint[] {
 }
 
 describe("time-of-day arbitrage analysis", () => {
+  it("formats UTC date ranges with compatible date and time styles", () => {
+    const range = formatTimeArbitrageRange("2026-11-01T00:00:00.000Z", "2026-11-08T14:00:00.000Z");
+
+    expect(range).toBe("1 Nov 2026, 00:00 – 8 Nov 2026, 14:00 UTC");
+  });
+
   it("chooses a UTC-hour pair using only the training window and tests it later after GE tax", () => {
     const result = analyzeTimeArbitrage(history(110), now);
 

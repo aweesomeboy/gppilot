@@ -64,6 +64,17 @@ export type TimeArbitrageAnalysis =
       }>;
     });
 
+export function formatTimeArbitrageRange(start: string, end: string) {
+  const formatDate = (value: string) =>
+    new Date(value).toLocaleString("en-GB", {
+      timeZone: "UTC",
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+
+  return `${formatDate(start)} – ${formatDate(end)} UTC`;
+}
+
 const HOUR_SECONDS = 60 * 60;
 const DAY_HOURS = 24;
 const WINDOW_HOURS = 7 * DAY_HOURS;
