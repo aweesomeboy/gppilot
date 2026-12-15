@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { fetchTimeseriesBatch, timeseriesBatchInputSchema } from "./time-series-batch";
 
 const BASE = "https://prices.runescape.wiki/api/v1/osrs";
 const UA = { "User-Agent": "osrs-flip-tool (lovable app) - contact via app" };
@@ -36,16 +37,24 @@ let guideCache: { at: number; prices: Record<string, { price?: number }> } | nul
 async function getGuidePrices() {
   if (guideCache && Date.now() - guideCache.at < 3_600_000) return guideCache.prices;
   try {
-    const response = await fetch("https://chisel.weirdgloop.org/gazproj/gazbot/os_dump.json", { headers: UA, signal: AbortSignal.timeout(8000) });
+    const response = await fetch("https://chisel.weirdgloop.org/gazproj/gazbot/os_dump.json", {
+      headers: UA,
+      signal: AbortSignal.timeout(8000),
+    });
     if (!response.ok) return guideCache?.prices ?? {};
-    const prices = await response.json() as Record<string, { price?: number }>;
+    const prices = (await response.json()) as Record<string, { price?: number }>;
     guideCache = { at: Date.now(), prices };
     return prices;
-  } catch { return guideCache?.prices ?? {}; }
+  } catch {
+    return guideCache?.prices ?? {};
+  }
 }
 
 async function getJson(path: string) {
-  const r = await fetch(`${BASE}${path}`, { headers: UA });
+  const r = await fetch(`${BASE}${path}`, {
+    headers: UA,
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!r.ok) throw new Error(`Wiki API ${path} failed: ${r.status}`);
   return r.json();
 }
@@ -100,11 +109,24 @@ export type SeriesPoint = {
   lowPriceVolume: number;
 };
 
+export type TimeseriesBatchEntry =
+  { id: number; points: SeriesPoint[] } | { id: number; error: string };
+
+async function getTimeseriesPoints(id: number, step: "5m" | "1h" | "6h" | "24h") {
+  const j = await getJson(`/timeseries?timestep=${step}&id=${id}`);
+  return (j.data ?? []) as SeriesPoint[];
+}
+
 export const getTimeseries = createServerFn({ method: "GET" })
   .inputValidator((d) =>
     z.object({ id: z.number().int().positive(), step: z.enum(["5m", "1h", "6h", "24h"]) }).parse(d),
   )
-  .handler(async ({ data }) => {
-    const j = await getJson(`/timeseries?timestep=${data.step}&id=${data.id}`);
-    return (j.data ?? []) as SeriesPoint[];
-  });
+  .handler(async ({ data }) => getTimeseriesPoints(data.id, data.step));
+
+export const getTimeseriesBatch = createServerFn({ method: "POST" })
+  .inputValidator((d) => timeseriesBatchInputSchema.parse(d))
+  .handler(async ({ data }): Promise<TimeseriesBatchEntry[]> =>
+    (await fetchTimeseriesBatch(data.ids, (id) => getTimeseriesPoints(id, data.step))).map(
+      (entry) => ("error" in entry ? entry : { id: entry.id, points: entry.value }),
+    ),
+  );
