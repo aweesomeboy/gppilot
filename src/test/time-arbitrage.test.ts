@@ -90,6 +90,39 @@ function upcomingHistory(
   });
 }
 
+function trainingBestFailsValidationHistory(): HourlyMarketPoint[] {
+  return Array.from({ length: 31 * 24 }, (_, index) => {
+    const timestamp = upcomingStart + index * HOUR;
+    const day = Math.floor(index / 24);
+    const hour = new Date(timestamp * 1000).getUTCHours();
+    const isValidation = day >= 23 && day < 30;
+    return {
+      timestamp,
+      avgHighPrice: hour === 10 ? (isValidation ? 50 : 400) : hour === 11 ? 300 : 100,
+      avgLowPrice: hour === 2 ? 100 : 500,
+      highPriceVolume: 10,
+      lowPriceVolume: 10,
+    };
+  });
+}
+
+function midnightCalendarHistory(): HourlyMarketPoint[] {
+  const start = Date.UTC(2024, 0, 1) / 1000;
+  const nowSeconds = upcomingNow / 1000;
+  const length = Math.floor((nowSeconds - start) / HOUR);
+  return Array.from({ length }, (_, index) => {
+    const timestamp = start + index * HOUR;
+    const hour = new Date(timestamp * 1000).getUTCHours();
+    return {
+      timestamp,
+      avgHighPrice: hour === 1 ? 300 : 100,
+      avgLowPrice: hour === 22 ? 100 : 500,
+      highPriceVolume: 10,
+      lowPriceVolume: 10,
+    };
+  });
+}
+
 function longCalendarHistory(weekdayBoostInHoldout = true): HourlyMarketPoint[] {
   const start = Date.UTC(2024, 0, 1) / 1000;
   const nowSeconds = upcomingNow / 1000;
@@ -366,8 +399,20 @@ describe("time-of-day arbitrage analysis", () => {
     const result = analyzeUpcomingArbitrage(upcomingHistory(22, 1), 100, upcomingNow);
 
     expect(result.status).toBe("ready");
-    if (result.status === "ready")
-      expect(result.profile).toMatchObject({ buyHourUtc: 22, sellHourUtc: 1 });
+    if (result.status === "ready") {
+      expect(result.profile).toMatchObject({
+        buyHourUtc: 22,
+        sellHourUtc: 1,
+        positiveDays: 6,
+        validationSamples: 6,
+      });
+    }
+  });
+
+  it("chooses the training winner before evaluating its validation results", () => {
+    const result = analyzeUpcomingArbitrage(trainingBestFailsValidationHistory(), 100, upcomingNow);
+
+    expect(result).toMatchObject({ status: "excluded", reason: "no-profitable-validation" });
   });
 
   it("requires at least five profitable validation days", () => {
@@ -387,6 +432,10 @@ describe("time-of-day arbitrage analysis", () => {
     expect(upcomingTimingSignal(14, 16, now)).toMatchObject({
       signal: "buy-in",
       label: "BUY IN 4h",
+    });
+    expect(upcomingTimingSignal(11, 10, now)).toMatchObject({
+      signal: "sell-window",
+      label: "SELL WINDOW",
     });
     expect(upcomingTimingSignal(18, 9, now).signal).toBe("upcoming");
     expect(upcomingTimingSignal(16, 10, now).signal).toBe("sell-window");
@@ -541,6 +590,18 @@ describe("time-of-day arbitrage analysis", () => {
     expect(ranked[0]?.calendarEffects).toMatchObject({
       weekday: { bucket: 0, status: "supported-positive" },
       month: { bucket: 1, status: "supported-positive" },
+    });
+  });
+
+  it("excludes midnight-crossing pairs that span calendar holdout boundaries", () => {
+    const result = analyzeUpcomingArbitrage(midnightCalendarHistory(), 100, upcomingNow);
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.profile).toMatchObject({ buyHourUtc: 22, sellHourUtc: 1 });
+    expect(result.profile.calendar.weekday[5]).toMatchObject({
+      trainingSamples: 11,
+      validationSamples: 3,
     });
   });
 });
