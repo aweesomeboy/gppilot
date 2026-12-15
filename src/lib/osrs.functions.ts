@@ -139,7 +139,7 @@ export type SeriesPoint = {
 export type TimeseriesBatchEntry =
   { id: number; points: SeriesPoint[] } | { id: number; error: string };
 
-async function getTimeseriesPoints(id: number, step: "5m" | "1h" | "6h" | "24h") {
+export async function getTimeseriesPoints(id: number, step: "5m" | "1h" | "6h" | "24h") {
   const j = await getJson(`/timeseries?timestep=${step}&id=${id}`);
   return (j.data ?? []) as SeriesPoint[];
 }
