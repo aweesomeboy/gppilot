@@ -75,8 +75,9 @@ function TimeArbitragePage() {
         </div>
         <h1 className="font-display text-2xl font-bold sm:text-3xl">Time-of-day arbitrage</h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          Check whether one item has shown a repeatable UTC-hour buy/sell pattern. The buy and sell
-          hours are selected from earlier data, then evaluated on the following seven days.
+          Find a recurring UTC-hour schedule for one item. GP Pilot picks the buy and sell hours
+          from an earlier week, then checks that unchanged schedule against the following seven days
+          of observed prices.
         </p>
       </header>
 
@@ -237,10 +238,14 @@ function AnalysisPanel({
   return (
     <div className="space-y-5">
       <section className="rounded-lg border border-border bg-card p-4 sm:p-5">
-        <div className="mb-4 flex items-center gap-2 text-sm font-semibold">
+        <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <TrendingUp className="h-4 w-4 text-gold" />
-          Best training-only hour pair
+          Historical UTC schedule
         </div>
+        <p className="mb-4 text-xs text-muted-foreground">
+          Repeat daily: buy at {hourLabel(candidate.buyHourUtc)} and sell at{" "}
+          {hourLabel(candidate.sellHourUtc)} UTC. The schedule was fixed before its holdout test.
+        </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Metric
             label="Buy hour (UTC)"
@@ -258,14 +263,24 @@ function AnalysisPanel({
             note={`${candidate.training.samples} matched windows · after GE tax`}
           />
           <Metric
-            label="Later mean net"
+            label="Holdout win rate"
+            value={`${((analysis.test.positiveSamples / analysis.test.samples) * 100).toFixed(0)}%`}
+            note={`${analysis.test.positiveSamples} of ${analysis.test.samples} observed trades positive`}
+          />
+          <Metric
+            label="Holdout average net / trade"
             value={`${fmt(analysis.test.meanNetGp)} gp`}
-            note={`${analysis.test.samples} matched windows · no retraining`}
+            note={`${analysis.test.meanNetReturnPercent.toFixed(1)}% average return after tax`}
+          />
+          <Metric
+            label="Holdout losses over 5%"
+            value={`${((analysis.test.lossOverFivePercent / analysis.test.samples) * 100).toFixed(0)}%`}
+            note={`${analysis.test.lossOverFivePercent} of ${analysis.test.samples} observed trades`}
           />
           <Metric
             label="Later median net"
             value={`${fmt(analysis.test.medianNetGp)} gp`}
-            note={`${analysis.test.positiveSamples} of ${analysis.test.samples} observed windows were positive`}
+            note="Per matched trade after GE tax"
           />
           <Metric label="Out-of-sample period" value={testDates} note="Hourly observations; UTC" />
         </div>

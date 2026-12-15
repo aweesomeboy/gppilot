@@ -13,6 +13,7 @@ type WindowStats = {
   meanBuyGp: number;
   meanSellGp: number;
   meanNetGp: number;
+  meanNetReturnPercent: number;
 };
 
 type Candidate = {
@@ -54,6 +55,7 @@ export type TimeArbitrageAnalysis =
       test: WindowStats & {
         medianNetGp: number;
         positiveSamples: number;
+        lossOverFivePercent: number;
       };
       hourlyTraining: Array<{
         hourUtc: number;
@@ -114,6 +116,8 @@ function summarize(matches: Array<{ buyGp: number; sellGp: number; netGp: number
     meanBuyGp: matches.reduce((sum, match) => sum + match.buyGp, 0) / matches.length,
     meanSellGp: matches.reduce((sum, match) => sum + match.sellGp, 0) / matches.length,
     meanNetGp: matches.reduce((sum, match) => sum + match.netGp, 0) / matches.length,
+    meanNetReturnPercent:
+      (100 * matches.reduce((sum, match) => sum + match.netGp / match.buyGp, 0)) / matches.length,
   };
 }
 
@@ -290,6 +294,7 @@ export function analyzeTimeArbitrage(
       ...testStats,
       medianNetGp: median(testMatches.map((match) => match.netGp)),
       positiveSamples: testMatches.filter((match) => match.netGp > 0).length,
+      lossOverFivePercent: testMatches.filter((match) => match.netGp / match.buyGp < -0.05).length,
     },
     hourlyTraining: hourlyAverages(training),
   };
