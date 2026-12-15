@@ -9,13 +9,30 @@ export const marketQuery = queryOptions({
 });
 
 export const slugify = (n: string) =>
-  n.toLowerCase().replace(/['()]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  n
+    .toLowerCase()
+    .replace(/['()]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 
 export const iconUrl = (icon: string) =>
   `https://oldschool.runescape.wiki/images/${encodeURIComponent(icon.replace(/ /g, "_"))}`;
 
 /** GE tax: 2% of sell price, capped at 5m, items sold under 50gp exempt. */
-export const geTax = (sell: number) => (sell < 50 ? 0 : Math.min(Math.floor(sell * 0.02), 5_000_000));
+export const geTax = (sell: number) =>
+  sell < 50 ? 0 : Math.min(Math.floor(sell * 0.02), 5_000_000);
+
+export function breakEvenSellPrice(buy: number) {
+  if (!Number.isFinite(buy) || buy < 0) return null;
+  let low = Math.ceil(buy);
+  let high = low + 5_000_001;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (mid - geTax(mid) >= buy) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
 
 export const NATURE_RUNE_ID = 561;
 
@@ -29,7 +46,8 @@ export function fmt(n: number | null | undefined, short = false) {
   }
   return Math.round(n).toLocaleString("en-US");
 }
-export const signed = (n: number | null, short = true) => (n == null ? "—" : `${n > 0 ? "+" : ""}${fmt(n, short)}`);
+export const signed = (n: number | null, short = true) =>
+  n == null ? "—" : `${n > 0 ? "+" : ""}${fmt(n, short)}`;
 
 export function ago(t: number | null) {
   if (!t) return "—";
@@ -67,14 +85,31 @@ export function computeMetrics(it: MarketItem, natPrice: number | null): Metrics
   const avgMid = it.avgHigh && it.avgLow ? (it.avgHigh + it.avgLow) / 2 : (it.avgHigh ?? it.avgLow);
   const momentum = mid && avgMid ? ((mid - avgMid) / avgMid) * 100 : null;
   const lastTrade = Math.max(it.highTime ?? 0, it.lowTime ?? 0) || null;
-  const age = Math.max(Math.abs(Date.now() / 1000 - (it.highTime ?? 0)), Math.abs(Date.now() / 1000 - (it.lowTime ?? 0)));
+  const age = Math.max(
+    Math.abs(Date.now() / 1000 - (it.highTime ?? 0)),
+    Math.abs(Date.now() / 1000 - (it.lowTime ?? 0)),
+  );
   const volScore = Math.min(1, Math.log10(volume + 1) / 4); // 10k/day = full
   const freshScore = age < 600 ? 1 : age < 3600 ? 0.75 : age < 21600 ? 0.45 : age < 86400 ? 0.2 : 0;
   const spreadScore = roi == null ? 0 : roi < 0 ? 0.2 : roi > 50 ? 0.2 : 1;
   const confidence = Math.round((volScore * 0.5 + freshScore * 0.35 + spreadScore * 0.15) * 100);
   const potential = profit != null && it.limit ? profit * it.limit : null;
   const alchProfit = it.highalch && high != null ? it.highalch - high - (natPrice ?? 0) : null;
-  return { ...it, slug: slugify(it.name), margin, tax, profit, roi, volume, potential, pressure, momentum, confidence, lastTrade, alchProfit };
+  return {
+    ...it,
+    slug: slugify(it.name),
+    margin,
+    tax,
+    profit,
+    roi,
+    volume,
+    potential,
+    pressure,
+    momentum,
+    confidence,
+    lastTrade,
+    alchProfit,
+  };
 }
 
 export function allMetrics(items: MarketItem[]) {

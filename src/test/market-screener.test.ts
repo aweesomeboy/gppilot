@@ -1,11 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { geTax } from "@/lib/osrs";
-import { affordableQuantity, cofferCredit, compareNumbers, matchesRisk, screenerItems } from "@/lib/market-screener";
+import { breakEvenSellPrice, geTax } from "@/lib/osrs";
+import {
+  affordableQuantity,
+  cofferCredit,
+  compareNumbers,
+  matchesRisk,
+  screenerItems,
+} from "@/lib/market-screener";
 import type { MarketItem } from "@/lib/osrs.functions";
 
-const item: MarketItem = { id: 1, name: "Rune platebody", examine: "", icon: "", members: false, limit: 70, value: 65000, highalch: 39000, lowalch: 26000, high: 38000, low: 37000, highTime: Math.floor(Date.now()/1000), lowTime: Math.floor(Date.now()/1000), avgHigh: 40000, avgLow: 40000, highVol: 14400, lowVol: 14400, guidePrice: 40000, recentHigh: 38000, recentLow: 38000, recentVolume: 200 };
+const item: MarketItem = {
+  id: 1,
+  name: "Rune platebody",
+  examine: "",
+  icon: "",
+  members: false,
+  limit: 70,
+  value: 65000,
+  highalch: 39000,
+  lowalch: 26000,
+  high: 38000,
+  low: 37000,
+  highTime: Math.floor(Date.now() / 1000),
+  lowTime: Math.floor(Date.now() / 1000),
+  avgHigh: 40000,
+  avgLow: 40000,
+  highVol: 14400,
+  lowVol: 14400,
+  guidePrice: 40000,
+  recentHigh: 38000,
+  recentLow: 38000,
+  recentVolume: 200,
+};
 const nature: MarketItem = { ...item, id: 561, name: "Nature rune", high: 100, low: 90 };
-const result = (patch: Partial<MarketItem> = {}, cash: number | null = null, mode: "instant" | "patient" = "instant") => screenerItems([{ ...item, ...patch }, nature], cash, mode)[0];
+const result = (
+  patch: Partial<MarketItem> = {},
+  cash: number | null = null,
+  mode: "instant" | "patient" = "instant",
+) => screenerItems([{ ...item, ...patch }, nature], cash, mode)[0];
 
 describe("Market screener", () => {
   it("deducts 2% tax and caps each sale at 5M gp", () => {
@@ -15,10 +47,20 @@ describe("Market screener", () => {
     expect(result()?.profit).toBe(240);
     expect(result()?.potential).toBe(16800);
   });
+  it("calculates after-tax break-even and budgeted downside scenarios", () => {
+    expect(breakEvenSellPrice(49)).toBe(49);
+    expect(breakEvenSellPrice(50)).toBe(51);
+    expect(breakEvenSellPrice(250_000_000)).toBe(255_000_000);
+    expect(result()?.instantProfit).toBe(-1740);
+    expect(result()?.stressProfit5).toBe(-1622);
+    expect(result()?.budgetedFlipProfit).toBe(16800);
+    expect(result()?.gpPerLimitHour).toBe(4200);
+    expect(result({}, 100000)?.budgetedFlipProfit).toBe(480);
+  });
   it("uses live nature cost without GE tax and 1200 hourly casts", () => {
     expect(result()?.alchCost).toBe(38100);
     expect(result()?.alchProfit).toBe(900);
-    expect(result()?.alchRoi).toBeCloseTo(900 / 38100 * 100);
+    expect(result()?.alchRoi).toBeCloseTo((900 / 38100) * 100);
     expect(result()?.alchHourly).toBe(1_080_000);
     expect(result()?.alchLimitProfit).toBe(63000);
   });
@@ -31,7 +73,7 @@ describe("Market screener", () => {
   it("uses guide valuation at 105%, savings and credit-based fee discount", () => {
     expect(result()?.cofferCredit).toBe(42000);
     expect(result()?.cofferSaving).toBe(4000);
-    expect(result()?.cofferDiscount).toBeCloseTo(4000 / 42000 * 100);
+    expect(result()?.cofferDiscount).toBeCloseTo((4000 / 42000) * 100);
     expect(result()?.cofferPotential).toBe(280000);
     expect(result({}, null, "patient")?.cofferSaving).toBe(5000);
     expect(result({ guidePrice: null })?.cofferCredit).toBeNull();
