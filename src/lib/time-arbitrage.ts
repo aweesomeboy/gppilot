@@ -66,6 +66,94 @@ export type TimeArbitrageAnalysis =
       }>;
     });
 
+export type LocalTimeContext = {
+  timestamp: number;
+  timeZone: string;
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  weekday: number;
+};
+
+export function getLocalTimeContext(timestamp: number, timeZone: string): LocalTimeContext {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(new Date(timestamp));
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const year = Number(values["year"]);
+  const month = Number(values["month"]);
+  const day = Number(values["day"]);
+
+  return {
+    timestamp,
+    timeZone,
+    year,
+    month,
+    day,
+    hour: Number(values["hour"]),
+    minute: Number(values["minute"]),
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+  };
+}
+
+export type TimeArbitrageRankEntry = {
+  id: number;
+  name: string;
+  observedVolume: number;
+  analysis: Extract<TimeArbitrageAnalysis, { status: "ready" }>;
+  hoursUntilBuyWindow: number;
+};
+
+export function rankTimeArbitrageItems(
+  items: Array<{
+    id: number;
+    name: string;
+    observedVolume: number;
+    analysis: TimeArbitrageAnalysis;
+  }>,
+  nowMs: number,
+): TimeArbitrageRankEntry[] {
+  const currentHourUtc = new Date(nowMs).getUTCHours();
+
+  return items
+    .filter(
+      (
+        entry,
+      ): entry is typeof entry & {
+        analysis: Extract<TimeArbitrageAnalysis, { status: "ready" }>;
+      } =>
+        entry.analysis.status === "ready" &&
+        entry.analysis.test.meanNetGp > 0 &&
+        entry.analysis.test.samples > 0,
+    )
+    .map((entry) => ({
+      ...entry,
+      observedVolume: Number.isFinite(entry.observedVolume) ? Math.max(0, entry.observedVolume) : 0,
+      hoursUntilBuyWindow:
+        (entry.analysis.candidate.buyHourUtc - currentHourUtc + DAY_HOURS) % DAY_HOURS,
+    }))
+    .sort((a, b) => {
+      const nameOrder = a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+      return (
+        a.hoursUntilBuyWindow - b.hoursUntilBuyWindow ||
+        b.analysis.test.positiveSamples / b.analysis.test.samples -
+          a.analysis.test.positiveSamples / a.analysis.test.samples ||
+        b.analysis.test.meanNetGp - a.analysis.test.meanNetGp ||
+        b.observedVolume - a.observedVolume ||
+        nameOrder ||
+        a.id - b.id
+      );
+    });
+}
+
 export function formatTimeArbitrageRange(start: string, end: string) {
   const formatDate = (value: string) =>
     new Date(value).toLocaleString("en-GB", {
@@ -121,33 +209,40 @@ function summarize(matches: Array<{ buyGp: number; sellGp: number; netGp: number
   };
 }
 
+type HourlyIndex = {
+  byTimestamp: Map<number, HourlyMarketPoint>;
+  buyPointsByHour: HourlyMarketPoint[][];
+};
+
+function indexHourlyPoints(points: HourlyMarketPoint[]): HourlyIndex {
+  const buyPointsByHour = Array.from({ length: DAY_HOURS }, () => [] as HourlyMarketPoint[]);
+  for (const point of points) {
+    if (isPrice(point.avgHighPrice)) buyPointsByHour[utcHour(point.timestamp)]!.push(point);
+  }
+  return { byTimestamp: new Map(points.map((point) => [point.timestamp, point])), buyPointsByHour };
+}
+
 function matchedWindows(
-  points: HourlyMarketPoint[],
+  index: HourlyIndex,
   buyHourUtc: number,
   sellHourUtc: number,
   start: number,
   endExclusive: number,
 ) {
-  const byTime = new Map(points.map((point) => [point.timestamp, point]));
   const hoursUntilSell = (sellHourUtc - buyHourUtc + DAY_HOURS) % DAY_HOURS || DAY_HOURS;
   const matches: Array<{ buyGp: number; sellGp: number; netGp: number }> = [];
 
-  for (const buy of points) {
-    if (
-      buy.timestamp < start ||
-      buy.timestamp >= endExclusive ||
-      utcHour(buy.timestamp) !== buyHourUtc ||
-      !isPrice(buy.avgHighPrice)
-    )
-      continue;
-    const sell = byTime.get(buy.timestamp + hoursUntilSell * HOUR_SECONDS);
+  for (const buy of index.buyPointsByHour[buyHourUtc] ?? []) {
+    const buyGp = buy.avgHighPrice;
+    if (buy.timestamp < start || buy.timestamp >= endExclusive || !isPrice(buyGp)) continue;
+    const sell = index.byTimestamp.get(buy.timestamp + hoursUntilSell * HOUR_SECONDS);
     if (!sell || sell.timestamp >= endExclusive || !isPrice(sell.avgLowPrice)) continue;
 
     const sellGp = sell.avgLowPrice;
     matches.push({
-      buyGp: buy.avgHighPrice,
+      buyGp,
       sellGp,
-      netGp: sellGp - buy.avgHighPrice - geTax(sellGp),
+      netGp: sellGp - buyGp - geTax(sellGp),
     });
   }
 
@@ -165,24 +260,33 @@ function median(values: number[]) {
 }
 
 function hourlyAverages(points: HourlyMarketPoint[]) {
+  const totals = Array.from({ length: DAY_HOURS }, () => ({
+    buyObservations: 0,
+    buyTotal: 0,
+    sellObservations: 0,
+    sellTotal: 0,
+  }));
+  for (const point of points) {
+    const hour = totals[utcHour(point.timestamp)]!;
+    if (isPrice(point.avgHighPrice)) {
+      hour.buyObservations++;
+      hour.buyTotal += point.avgHighPrice;
+    }
+    if (isPrice(point.avgLowPrice)) {
+      hour.sellObservations++;
+      hour.sellTotal += point.avgLowPrice;
+    }
+  }
+
   return Array.from({ length: DAY_HOURS }, (_, hourUtc) => {
-    const buyPrices = points.filter(
-      (point) => utcHour(point.timestamp) === hourUtc && isPrice(point.avgHighPrice),
-    );
-    const sellPrices = points.filter(
-      (point) => utcHour(point.timestamp) === hourUtc && isPrice(point.avgLowPrice),
-    );
+    const hour = totals[hourUtc]!;
 
     return {
       hourUtc,
-      buyObservations: buyPrices.length,
-      meanBuyGp: buyPrices.length
-        ? buyPrices.reduce((sum, point) => sum + point.avgHighPrice!, 0) / buyPrices.length
-        : null,
-      sellObservations: sellPrices.length,
-      meanSellGp: sellPrices.length
-        ? sellPrices.reduce((sum, point) => sum + point.avgLowPrice!, 0) / sellPrices.length
-        : null,
+      buyObservations: hour.buyObservations,
+      meanBuyGp: hour.buyObservations ? hour.buyTotal / hour.buyObservations : null,
+      sellObservations: hour.sellObservations,
+      meanSellGp: hour.sellObservations ? hour.sellTotal / hour.sellObservations : null,
     };
   });
 }
@@ -242,11 +346,12 @@ export function analyzeTimeArbitrage(
   }
 
   const candidates: Candidate[] = [];
+  const trainingIndex = indexHourlyPoints(training);
   for (let buyHourUtc = 0; buyHourUtc < DAY_HOURS; buyHourUtc++) {
     for (let sellHourUtc = 0; sellHourUtc < DAY_HOURS; sellHourUtc++) {
       if (buyHourUtc === sellHourUtc) continue;
       const matches = matchedWindows(
-        training,
+        trainingIndex,
         buyHourUtc,
         sellHourUtc,
         trainingStart,
@@ -269,8 +374,9 @@ export function analyzeTimeArbitrage(
   if (candidate.training.meanNetGp <= 0)
     return { ...analysisBase, status: "no-positive-pattern", bestTraining: candidate };
 
+  const testIndex = indexHourlyPoints(test);
   const testMatches = matchedWindows(
-    test,
+    testIndex,
     candidate.buyHourUtc,
     candidate.sellHourUtc,
     testStart,
