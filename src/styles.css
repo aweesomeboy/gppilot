@@ -139,3 +139,39 @@ thead .pinned-cell {
   visibility: hidden !important;
   pointer-events: none !important;
 }
+
+/* The reference's navy workstation palette is confined to Time Arbitrage. */
+body:has(.time-arbitrage-view) {
+  --background: oklch(0.17 0.016 255);
+  --card: oklch(0.215 0.018 255);
+  --border: oklch(0.30 0.018 255);
+  --input: oklch(0.32 0.018 255);
+  --muted: oklch(0.265 0.018 255);
+  --accent: oklch(0.285 0.02 255);
+}
+
+.time-arbitrage-view .arbitrage-filter-bar input,
+.time-arbitrage-view .arbitrage-filter-bar [role="combobox"] {
+  background: var(--card);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .time-arbitrage-view .arbitrage-results th {
+    height: 2rem;
+    font-size: 0.75rem;
+  }
+  .time-arbitrage-view .arbitrage-results td {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (min-width: 1024px) {
+  .time-arbitrage-view .arbitrage-filter-bar input,
+  .time-arbitrage-view .arbitrage-filter-bar [role="combobox"] {
+    height: 2.25rem;
+  }
+}

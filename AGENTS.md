@@ -30,3 +30,5 @@
 - Keep horizontally scrollable data tables within their page width and use opaque sticky label cells; the market hub uses the available desktop width so wide opportunity columns remain accessible without changing calculations.
 
 - Keep historical win-rate and average-net-ROI thresholds in the browser-safe time-arbitrage module; server eligibility checks sample size only so user-selected lower thresholds are not silently overridden.
+
+- Scope Time Arbitrage workstation styling and palette to its page marker, preserving other market pages and phone card layouts.

@@ -240,11 +240,11 @@ function TimeArbitragePage() {
   const currentLabel = now ? formatPlanDate(now, timezone) : "today";
 
   return (
-    <main className="mx-auto max-w-7xl space-y-3 px-4 py-5 sm:py-6">
-      <header className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+    <main className="time-arbitrage-view mx-auto w-full max-w-[1440px] space-y-2.5 px-4 py-4 sm:px-8 sm:py-3">
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-display text-3xl font-bold text-gold sm:text-4xl">
+            <h1 className="font-display text-2xl font-bold text-gold sm:text-3xl">
               Time Arbitrage
             </h1>
             <span className="rounded-full border border-border px-3 py-1 text-xs font-mono text-muted-foreground">
@@ -297,7 +297,7 @@ function TimeArbitragePage() {
       </header>
 
       {(query.isError || result.stale) && (
-        <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-200">
+        <div className="rounded-md border border-gold/40 bg-gold/10 px-3 py-2 text-sm text-gold">
           Showing data from{" "}
           <span className="font-mono">
             {formatPlanDate(result.at, timezone)} {formatEventTime(result.at, timezone)}
@@ -444,12 +444,12 @@ function Stats({ totals }: { totals: TimeArbitrageResult["totals"] }) {
     >
       {cards.map((card) => (
         <Card key={card.label} className="rounded-lg border-border shadow-none">
-          <CardContent className="p-3 sm:p-4">
+          <CardContent className="p-3">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
               {card.label}
             </div>
             <div
-              className={`mt-1 font-mono text-2xl font-bold tabular-nums sm:text-3xl ${card.color}`}
+              className={`mt-1 font-mono text-2xl font-bold tabular-nums ${card.color}`}
             >
               {card.value}
             </div>
@@ -500,8 +500,8 @@ function NextUp({
   onSelect: (id: number) => void;
 }) {
   return (
-    <Card className="rounded-lg border-gold/70 bg-card shadow-none">
-      <CardContent className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-4">
+    <Card className="rounded-md border-gold/70 bg-card shadow-none">
+      <CardContent className="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:gap-4">
         <div className="flex shrink-0 items-center gap-2 text-xs font-bold uppercase tracking-wide text-gold">
           <Clock3 className="h-4 w-4" />
           Next up
@@ -552,7 +552,7 @@ function FilterBar({
 }) {
   return (
     <section
-      className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
+      className="arbitrage-filter-bar grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(10rem,1.4fr)_auto_minmax(10rem,1fr)_minmax(9rem,0.8fr)_minmax(9rem,0.8fr)_minmax(9rem,1fr)]"
       aria-label="Filter results"
     >
       <div className="relative min-w-0 flex-1 sm:min-w-48">
@@ -588,8 +588,8 @@ function FilterBar({
         value={String(filters.minWin)}
         onValueChange={(value) => onChange({ minWin: Number(value) as SearchFilters["minWin"] })}
       >
-        <SelectTrigger className="w-full font-mono sm:w-80" aria-label="Minimum historical win rate">
-          <SelectValue>{`Minimum historical win rate: ${filters.minWin === 0 ? "Any" : `${filters.minWin}%`}`}</SelectValue>
+        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum historical win rate">
+          <SelectValue>{`Min win rate: ${filters.minWin === 0 ? "Any" : `${filters.minWin}%`}`}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {HISTORICAL_WIN_CHOICES.map((value) => (
@@ -603,8 +603,8 @@ function FilterBar({
         value={String(filters.minRoi)}
         onValueChange={(value) => onChange({ minRoi: Number(value) as SearchFilters["minRoi"] })}
       >
-        <SelectTrigger className="w-full font-mono sm:w-56" aria-label="Minimum net ROI">
-          <SelectValue>{`Minimum net ROI: ${filters.minRoi === 0 ? "Any" : `${filters.minRoi}%`}`}</SelectValue>
+        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum net ROI">
+          <SelectValue>{`Min net ROI: ${filters.minRoi === 0 ? "Any" : `${filters.minRoi}%`}`}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {HISTORICAL_ROI_CHOICES.map((value) => (
@@ -620,7 +620,7 @@ function FilterBar({
           onChange({ minVolume: Number(value) as SearchFilters["minVolume"] })
         }
       >
-        <SelectTrigger className="w-full font-mono sm:w-48" aria-label="Minimum 24-hour volume">
+        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum 24-hour volume">
           <SelectValue>{`Min volume: ${fmt(filters.minVolume)}`}</SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -632,7 +632,7 @@ function FilterBar({
         </SelectContent>
       </Select>
       <Select value={filters.sort} onValueChange={(value) => onChange({ sort: value as SortMode })}>
-        <SelectTrigger className="w-full sm:w-48" aria-label="Sort items">
+        <SelectTrigger className="w-full sm:w-full" aria-label="Sort items">
           <SelectValue>{`Sort: ${sortLabel(filters.sort)}`}</SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -698,11 +698,11 @@ function ResultsTable({
   timezone: string | undefined;
 }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
-      <Table className="min-w-[980px] table-fixed">
+    <div className="arbitrage-results min-w-0 overflow-x-auto rounded-md border border-border bg-card">
+      <Table className="min-w-[980px] table-fixed border-separate border-spacing-0">
         <TableHeader>
           <TableRow className="bg-card hover:bg-card">
-            <TableHead className="w-[20%]">Item</TableHead>
+            <TableHead className="pinned-cell w-[20%]">Item</TableHead>
             <TableHead className="w-[15%]">Record</TableHead>
             <TableHead className="w-[11%]">Buy</TableHead>
             <TableHead className="w-8 text-center" aria-label="Direction" />
@@ -734,9 +734,9 @@ function ResultsTable({
                     }
                   }}
                   onClick={() => setExpandedId(expanded ? null : item.id)}
-                  className={`cursor-pointer ${soon ? "border-l-2 border-l-gold" : ""}`}
+                  className={`cursor-pointer ${expanded ? "bg-accent/40" : ""} ${soon ? "border-l-2 border-l-gold" : ""}`}
                 >
-                  <TableCell className="font-medium">
+                  <TableCell className="pinned-cell font-medium">
                     <ItemLabel item={item} />
                   </TableCell>
                   <TableCell>
@@ -901,8 +901,8 @@ function ItemLabel({ item }: { item: TimeArbitrageItem }) {
 function Record({ item, compact = false }: { item: TimeArbitrageItem; compact?: boolean }) {
   return (
     <div className={compact ? "flex items-center gap-2" : "min-w-24"}>
-      <div className="font-mono text-xs tabular-nums text-foreground">
-        {item.wins} wins / {item.trades} simulated trades
+      <div className="font-mono text-xs tabular-nums text-foreground" title={`${item.wins} wins from ${item.trades} simulated trades`} aria-label={`${item.wins} wins from ${item.trades} simulated trades`}>
+        {item.wins}/{item.trades}
       </div>
       <div className="mt-1 flex items-center gap-1.5">
         <div className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted">
@@ -942,8 +942,8 @@ function NetTrade({ item }: { item: TimeArbitrageItem }) {
   const positive = item.expectedNetGp != null && item.expectedNetGp >= 0;
   return (
     <div className={`font-mono text-xs tabular-nums ${positive ? "text-up" : "text-down"}`}>
-      <div>{signedGp(item.expectedNetGp)}</div>
-      <div>{signedPercent(item.expectedNetPct)}</div>
+      <span>{signedGp(item.expectedNetGp)} gp</span>{" "}
+      <span className="ml-1">{signedPercent(item.expectedNetPct)}</span>
     </div>
   );
 }
@@ -970,7 +970,7 @@ function ItemDetails({
     [item.hourProfile, item.buyHour, item.sellHour, timezone, now],
   );
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,2.2fr)_minmax(15rem,1fr)]">
+    <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,2.2fr)_minmax(17rem,1fr)]">
       <Card className="min-w-0 overflow-hidden rounded-lg border-border shadow-none">
         <CardHeader className="p-3 pb-0">
           <CardTitle className="text-sm font-medium">
@@ -981,7 +981,7 @@ function ItemDetails({
           <div className="w-full overflow-x-auto">
             <ChartContainer
               config={chartConfig}
-              className="h-56 min-w-[660px] w-full aspect-auto text-xs"
+              className="h-48 min-w-[600px] w-full aspect-auto text-xs lg:h-52"
             >
               <BarChart data={chartData} margin={{ top: 24, right: 12, bottom: 0, left: 0 }}>
                 <CartesianGrid vertical={false} strokeDasharray="3 3" />
@@ -1033,7 +1033,7 @@ function ItemDetails({
         </CardContent>
       </Card>
       <Card className="rounded-lg border-border shadow-none">
-        <CardContent className="space-y-2 p-3">
+        <CardContent className="space-y-1.5 p-3">
           <DetailLine label="Historical sample" value={`${item.trades} simulated trades`} />
           <DetailLine label="Average historical net ROI" value={signedPercent(item.avgNetPct)} />
           <DetailLine label="Average losing trade" value={item.averageLossPct == null ? "No losing trades" : signedPercent(item.averageLossPct)} negative />
@@ -1057,7 +1057,7 @@ function ItemDetails({
           <Button
             asChild
             variant="outline"
-            className="mt-1 w-full border-gold text-gold hover:bg-gold/10 hover:text-gold"
+            className="mt-1 h-9 w-full border-gold text-gold hover:bg-gold/10 hover:text-gold"
           >
             <Link
               to="/item/$slug"
