@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  allocateUpcomingBankroll,
   analyzeTimeArbitrage,
   formatTimeArbitrageRange,
   getLocalTimeContext,
@@ -85,6 +86,30 @@ function upcomingHistory(
       avgLowPrice: hour === buyHour ? (outliers && day === 0 ? 5_000 : 100) : 500,
       highPriceVolume: hour === buyHour ? 10 : 10,
       lowPriceVolume: hour === buyHour ? 10 : 10,
+    };
+  });
+}
+
+function longCalendarHistory(weekdayBoostInHoldout = true): HourlyMarketPoint[] {
+  const start = Date.UTC(2024, 0, 1) / 1000;
+  const nowSeconds = upcomingNow / 1000;
+  const todayStart = Math.floor(nowSeconds / (24 * HOUR)) * 24 * HOUR;
+  const weekdayValidationStart = todayStart - 28 * 24 * HOUR;
+  const length = Math.floor((nowSeconds - start) / HOUR);
+  return Array.from({ length }, (_, index) => {
+    const timestamp = start + index * HOUR;
+    const date = new Date(timestamp * 1000);
+    const hour = date.getUTCHours();
+    const isBoostedWeekday =
+      date.getUTCDay() === 0 && (weekdayBoostInHoldout || timestamp < weekdayValidationStart);
+    const isBoostedMonth = date.getUTCMonth() === 1;
+    return {
+      timestamp,
+      avgHighPrice:
+        hour === 10 ? 300 + (isBoostedWeekday ? 50 : 0) + (isBoostedMonth ? 100 : 0) : 100,
+      avgLowPrice: hour === 2 ? 100 : 500,
+      highPriceVolume: 10,
+      lowPriceVolume: 10,
     };
   });
 }
@@ -332,6 +357,9 @@ describe("time-of-day arbitrage analysis", () => {
       positiveDays: 7,
       validationDays: 7,
     });
+    expect(result.profile.calendar.weekday.every(({ status }) => status === "insufficient")).toBe(
+      true,
+    );
   });
 
   it("supports sell-hour pairs that wrap across UTC midnight", () => {
@@ -394,5 +422,125 @@ describe("time-of-day arbitrage analysis", () => {
     );
     expect(ranked.map(({ id }) => id)).toEqual([1, 2]);
     expect(ranked[0]?.signal).toBe("buy-in");
+  });
+
+  it("uses execution-volume evidence and downside metrics without presenting fill probabilities", () => {
+    const saferProfile = analyzeUpcomingArbitrage(upcomingHistory(), 100, upcomingNow);
+    const riskierProfile = analyzeUpcomingArbitrage(
+      upcomingHistory(2, 10, [5, 6]),
+      100,
+      upcomingNow,
+    );
+    expect(saferProfile.status).toBe("ready");
+    expect(riskierProfile.status).toBe("ready");
+    if (saferProfile.status !== "ready" || riskierProfile.status !== "ready") return;
+    const now = Date.parse("2026-06-15T10:30:00.000Z");
+    const ranked = rankUpcomingSuggestions(
+      [
+        {
+          id: 2,
+          name: "Riskier",
+          icon: "",
+          members: false,
+          dailyVolume: 5_000,
+          limit: 100,
+          analysis: riskierProfile,
+          recentVolume: 0,
+          recentHigh: 300,
+          recentLow: 100,
+          highTime: now / 1000 - 120,
+          lowTime: now / 1000 - 300,
+        },
+        {
+          id: 1,
+          name: "Steadier",
+          icon: "",
+          members: false,
+          dailyVolume: 5_000,
+          limit: 100,
+          analysis: saferProfile,
+          recentVolume: 12,
+          recentHigh: 300,
+          recentLow: 100,
+          highTime: now / 1000 - 120,
+          lowTime: now / 1000 - 300,
+        },
+      ],
+      now,
+      1_000,
+    );
+
+    expect(ranked.map(({ id }) => id)).toEqual([1, 2]);
+    expect(ranked[0]).toMatchObject({
+      volumeCoverageDays: 7,
+      volumeCoverageSamples: 7,
+      recentVolume: 12,
+      recentImmediateNetGp: 194,
+    });
+    expect(ranked[0]?.lastTradeTimestamp).toBe(now / 1000 - 120);
+    expect(ranked[1]?.profile).toMatchObject({
+      positiveDays: 5,
+      worstValidationNetGp: -51,
+      averageLosingDayNetGp: -51,
+    });
+  });
+
+  it("allocates a chosen bankroll across at most four opportunities without exceeding it", () => {
+    const analysis = analyzeUpcomingArbitrage(upcomingHistory(), 100, upcomingNow);
+    expect(analysis.status).toBe("ready");
+    if (analysis.status !== "ready") return;
+    const suggestions = rankUpcomingSuggestions(
+      Array.from({ length: 6 }, (_, id) => ({
+        id: id + 1,
+        name: `Item ${id + 1}`,
+        icon: "",
+        members: false,
+        dailyVolume: 5_000,
+        limit: 100,
+        analysis,
+      })),
+      Date.parse("2026-06-15T10:30:00.000Z"),
+      1_000,
+    );
+    const plan = allocateUpcomingBankroll(suggestions, 1_000);
+
+    expect(plan.allocations).toHaveLength(4);
+    expect(
+      plan.allocations.reduce((total, entry) => total + entry.cashUsedGp, 0),
+    ).toBeLessThanOrEqual(1_000);
+    expect(plan.unallocatedGp).toBe(200);
+    expect(plan.allocations.every((entry) => entry.conservativeNetGp > 0)).toBe(true);
+  });
+
+  it("applies weekday and month effects only when both training and holdout agree", () => {
+    const confirmed = analyzeUpcomingArbitrage(longCalendarHistory(), 100, upcomingNow);
+    const unconfirmed = analyzeUpcomingArbitrage(longCalendarHistory(false), 100, upcomingNow);
+    expect(confirmed.status).toBe("ready");
+    expect(unconfirmed.status).toBe("ready");
+    if (confirmed.status !== "ready" || unconfirmed.status !== "ready") return;
+
+    expect(confirmed.profile.calendar.weekday[0]?.status).toBe("supported-positive");
+    expect(confirmed.profile.calendar.month[1]?.status).toBe("supported-positive");
+    expect(unconfirmed.profile.calendar.weekday[0]?.status).toBe("unconfirmed");
+
+    const ranked = rankUpcomingSuggestions(
+      [
+        {
+          id: 1,
+          name: "Calendar-aware",
+          icon: "",
+          members: false,
+          dailyVolume: 5_000,
+          limit: 100,
+          analysis: confirmed,
+        },
+      ],
+      upcomingNow,
+      null,
+    );
+    expect(ranked[0]?.calendarEffects).toMatchObject({
+      weekday: { bucket: 0, status: "supported-positive" },
+      month: { bucket: 1, status: "supported-positive" },
+    });
   });
 });

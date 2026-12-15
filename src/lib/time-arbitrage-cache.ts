@@ -1,6 +1,6 @@
 import type { UpcomingAnalysis, UpcomingProfile } from "./time-arbitrage";
 
-export const TIME_ARBITRAGE_CACHE_KEY = "osrs-upcoming-arbitrage-v1";
+export const TIME_ARBITRAGE_CACHE_KEY = "osrs-upcoming-arbitrage-v2";
 export const TIME_ARBITRAGE_CACHE_TTL = 60 * 60 * 1000;
 
 export type CachedUpcomingProfile = {
@@ -25,9 +25,32 @@ function isProfile(value: unknown): value is UpcomingProfile {
     "cycleProfitGp",
     "validationNetProfitGp",
     "positiveDays",
+    "validationSamples",
+    "validationLowerQuartileNetGp",
+    "worstValidationNetGp",
   ];
+  const calendar = profile["calendar"];
+  const volumes = profile["validationBuyHourVolumes"];
+  const calendarRecord =
+    calendar != null && typeof calendar === "object" ? (calendar as Record<string, unknown>) : null;
+  const weekday = calendarRecord?.["weekday"];
+  const month = calendarRecord?.["month"];
   return (
     numericKeys.every((key) => typeof profile[key] === "number" && Number.isFinite(profile[key])) &&
+    (profile["averageLosingDayNetGp"] === null ||
+      (typeof profile["averageLosingDayNetGp"] === "number" &&
+        Number.isFinite(profile["averageLosingDayNetGp"]))) &&
+    Array.isArray(volumes) &&
+    volumes.length === 7 &&
+    volumes.every(
+      (volume) => volume === null || (typeof volume === "number" && Number.isFinite(volume)),
+    ) &&
+    Array.isArray(weekday) &&
+    weekday.length === 7 &&
+    weekday.every((item, index) => isCalendarEvidence(item, index)) &&
+    Array.isArray(month) &&
+    month.length === 12 &&
+    month.every((item, index) => isCalendarEvidence(item, index)) &&
     typeof profile["validationDays"] === "number" &&
     profile["validationDays"] === 7 &&
     typeof profile["buyHourUtc"] === "number" &&
@@ -39,6 +62,27 @@ function isProfile(value: unknown): value is UpcomingProfile {
     typeof profile["positiveDays"] === "number" &&
     profile["positiveDays"] >= 0 &&
     profile["positiveDays"] <= 7
+  );
+}
+
+function isCalendarEvidence(value: unknown, bucket: number) {
+  if (!value || typeof value !== "object") return false;
+  const evidence = value as Record<string, unknown>;
+  return (
+    evidence["bucket"] === bucket &&
+    ["insufficient", "unconfirmed", "supported-positive", "supported-negative"].includes(
+      String(evidence["status"]),
+    ) &&
+    typeof evidence["trainingSamples"] === "number" &&
+    Number.isFinite(evidence["trainingSamples"]) &&
+    typeof evidence["validationSamples"] === "number" &&
+    Number.isFinite(evidence["validationSamples"]) &&
+    (evidence["trainingDeltaGp"] === null ||
+      (typeof evidence["trainingDeltaGp"] === "number" &&
+        Number.isFinite(evidence["trainingDeltaGp"]))) &&
+    (evidence["validationDeltaGp"] === null ||
+      (typeof evidence["validationDeltaGp"] === "number" &&
+        Number.isFinite(evidence["validationDeltaGp"])))
   );
 }
 
@@ -67,7 +111,7 @@ export function parseUpcomingProfileCache(
     if (!stored || typeof stored !== "object") return {};
     const data = stored as Record<string, unknown>;
     const entries = data["entries"];
-    if (data["version"] !== 1 || !entries || typeof entries !== "object") return {};
+    if (data["version"] !== 2 || !entries || typeof entries !== "object") return {};
     return Object.fromEntries(
       Object.entries(entries).filter(([, value]) => {
         if (!value || typeof value !== "object") return false;
@@ -85,7 +129,7 @@ export function parseUpcomingProfileCache(
 }
 
 export function serializeUpcomingProfileCache(entries: UpcomingProfileCache) {
-  return JSON.stringify({ version: 1, entries });
+  return JSON.stringify({ version: 2, entries });
 }
 
 export function createCachedUpcomingProfile(analysis: UpcomingAnalysis, nowMs = Date.now()) {
