@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  averageHistoricalLoss,
+  DEFAULT_HISTORICAL_WIN,
+  HISTORICAL_WIN_CHOICES,
+  matchesHistoricalThresholds,
   backtestTimeArbitrage,
   calculateTimeArbitrageTax,
   formatTimeArbitrageHour,
@@ -94,8 +98,28 @@ describe("time arbitrage calculations", () => {
     const eligible = { trades: 20, winPct: 75, avgNetPct: 0.51 };
     expect(qualifiesForTimeArbitrage(eligible)).toBe(true);
     expect(qualifiesForTimeArbitrage({ ...eligible, trades: 19 })).toBe(false);
-    expect(qualifiesForTimeArbitrage({ ...eligible, winPct: 74.99 })).toBe(false);
-    expect(qualifiesForTimeArbitrage({ ...eligible, avgNetPct: 0.5 })).toBe(false);
+    expect(qualifiesForTimeArbitrage({ ...eligible, winPct: 50 })).toBe(true);
+    expect(qualifiesForTimeArbitrage({ ...eligible, avgNetPct: -1 })).toBe(true);
+  });
+
+  it("defaults to 60% and offers the approved win-rate choices", () => {
+    expect(DEFAULT_HISTORICAL_WIN).toBe(60);
+    expect(HISTORICAL_WIN_CHOICES).toEqual([0, 50, 60, 70, 80, 90]);
+    expect(matchesHistoricalThresholds({ winPct: 60, avgNetPct: 0.2 }, DEFAULT_HISTORICAL_WIN, 0)).toBe(true);
+    expect(matchesHistoricalThresholds({ winPct: 59.99, avgNetPct: 5 }, DEFAULT_HISTORICAL_WIN, 0)).toBe(false);
+  });
+
+  it("keeps ROI independent and makes Any disable either threshold", () => {
+    expect(matchesHistoricalThresholds({ winPct: 50, avgNetPct: 1 }, 50, 1)).toBe(true);
+    expect(matchesHistoricalThresholds({ winPct: 90, avgNetPct: 0.99 }, 50, 1)).toBe(false);
+    expect(matchesHistoricalThresholds({ winPct: 20, avgNetPct: -2 }, 0, 0)).toBe(true);
+    expect(matchesHistoricalThresholds({ winPct: 90, avgNetPct: NaN }, 60, 1)).toBe(false);
+  });
+
+  it("averages only historical losing trades and leaves no losses unknown", () => {
+    expect(averageHistoricalLoss([{ netPct: -2 }, { netPct: -6 }, { netPct: 10 }, { netPct: 0 }])).toBe(-4);
+    expect(averageHistoricalLoss([{ netPct: 1 }])).toBeNull();
+    expect(averageHistoricalLoss([])).toBeNull();
   });
 
   it("excludes items when 24-hour volume is unknown", () => {

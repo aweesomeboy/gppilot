@@ -52,6 +52,7 @@ export type TimeArbitrageItem = {
   avgNetPct: number;
   avgNetGp: number;
   worstNetPct: number;
+  averageLossPct: number | null;
   lostOver5Count: number;
   lostOver5Pct: number;
   last14: Array<"win" | "loss" | "none">;
@@ -362,6 +363,7 @@ export function analyzeTimeArbitrageItem(input: TimeArbitrageInput): TimeArbitra
     avgNetGp: backtest.length
       ? backtest.reduce((sum, trade) => sum + trade.netGp, 0) / backtest.length
       : 0,
+    averageLossPct: averageHistoricalLoss(backtest),
     worstNetPct: backtest.length ? Math.min(...backtest.map((trade) => trade.netPct)) : 0,
     lostOver5Count,
     lostOver5Pct: backtest.length ? (lostOver5Count / backtest.length) * 100 : 0,
@@ -377,10 +379,28 @@ export function analyzeTimeArbitrageItem(input: TimeArbitrageInput): TimeArbitra
   };
 }
 
+export const HISTORICAL_WIN_CHOICES = [0, 50, 60, 70, 80, 90] as const;
+export const DEFAULT_HISTORICAL_WIN = 60;
+export const HISTORICAL_ROI_CHOICES = [0, 0.5, 1, 3, 5] as const;
+
+export function matchesHistoricalThresholds(
+  item: Pick<TimeArbitrageItem, "winPct" | "avgNetPct">,
+  minWin: number,
+  minRoi: number,
+) {
+  return (minWin === 0 || (Number.isFinite(item.winPct) && item.winPct >= minWin)) &&
+    (minRoi === 0 || (Number.isFinite(item.avgNetPct) && item.avgNetPct >= minRoi));
+}
+
+export function averageHistoricalLoss(trades: Pick<BacktestTrade, "netPct">[]): number | null {
+  const losses = trades.filter((trade) => trade.netPct < 0);
+  return losses.length ? losses.reduce((sum, trade) => sum + trade.netPct, 0) / losses.length : null;
+}
+
 export function qualifiesForTimeArbitrage(
   item: Pick<TimeArbitrageItem, "trades" | "winPct" | "avgNetPct">,
 ) {
-  return item.trades >= 20 && item.winPct >= 75 && item.avgNetPct > 0.5;
+  return item.trades >= 20;
 }
 
 export function summarizeTimeArbitrage(items: TimeArbitrageItem[]): TimeArbitrageTotals {

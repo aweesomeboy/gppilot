@@ -44,6 +44,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { fmt, iconUrl, slugify } from "@/lib/osrs";
 import { getTimeArbitrage, type TimeArbitrageResult } from "@/lib/time-arbitrage.functions";
 import {
+  DEFAULT_HISTORICAL_WIN,
+  HISTORICAL_WIN_CHOICES,
+  HISTORICAL_ROI_CHOICES,
+  matchesHistoricalThresholds,
   formatTimeArbitrageHour,
   summarizeTimeArbitrage,
   type TimeArbitrageItem,
@@ -55,7 +59,8 @@ type TimeZoneMode = "local" | "utc";
 type SearchFilters = {
   q: string;
   membership: Membership;
-  minWin: 75 | 80 | 90 | 95;
+  minWin: (typeof HISTORICAL_WIN_CHOICES)[number];
+  minRoi: (typeof HISTORICAL_ROI_CHOICES)[number];
   minVolume: 1_000 | 10_000 | 100_000;
   sort: SortMode;
 };
@@ -87,7 +92,8 @@ function validateSearch(search: Record<string, unknown>): Partial<SearchFilters>
   return {
     q: typeof search["q"] === "string" ? search["q"].slice(0, 100) : "",
     membership: parseChoice(search["membership"], ["all", "members", "f2p"] as const, "all"),
-    minWin: parseChoice(search["minWin"], [75, 80, 90, 95] as const, 75),
+    minWin: parseChoice(search["minWin"], HISTORICAL_WIN_CHOICES, DEFAULT_HISTORICAL_WIN),
+    minRoi: parseChoice(search["minRoi"], HISTORICAL_ROI_CHOICES, 0),
     minVolume: parseChoice(search["minVolume"], [1_000, 10_000, 100_000] as const, 1_000),
     sort: parseChoice(
       search["sort"],
@@ -109,6 +115,10 @@ export const Route = createFileRoute("/time-arbitrage")({
         content:
           "Find the usual cheap and peak hours for OSRS items using hourly Grand Exchange history and walk-forward backtests.",
       },
+      { property: "og:title", content: "GpPilot — OSRS Time Arbitrage" },
+      { property: "og:description", content: "Compare historical win rates, net ROI, and hourly OSRS trading patterns." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   pendingMs: 200,
@@ -169,7 +179,8 @@ function TimeArbitragePage() {
   const filters: SearchFilters = {
     q: parsedFilters.q ?? "",
     membership: parsedFilters.membership ?? "all",
-    minWin: parsedFilters.minWin ?? 75,
+    minWin: parsedFilters.minWin ?? DEFAULT_HISTORICAL_WIN,
+    minRoi: parsedFilters.minRoi ?? 0,
     minVolume: parsedFilters.minVolume ?? 1_000,
     sort: parsedFilters.sort ?? "best",
   };
@@ -314,6 +325,10 @@ function TimeArbitragePage() {
       />
 
       <FilterBar filters={filters} onChange={updateFilters} />
+      <p className="text-xs text-muted-foreground">
+        Historical win rate is the share of simulated trades profitable after GE tax, not ROI.
+        Minimum net ROI filters the average historical return. Historical results do not guarantee future profit or fills.
+      </p>
 
       {filtered.length === 0 ? (
         <Card className="border-border">
@@ -326,7 +341,8 @@ function TimeArbitragePage() {
                   search: {
                     q: "",
                     membership: "all",
-                    minWin: 75,
+                    minWin: DEFAULT_HISTORICAL_WIN,
+                    minRoi: 0,
                     minVolume: 1_000,
                     sort: "best",
                   },
@@ -572,13 +588,28 @@ function FilterBar({
         value={String(filters.minWin)}
         onValueChange={(value) => onChange({ minWin: Number(value) as SearchFilters["minWin"] })}
       >
-        <SelectTrigger className="w-full font-mono sm:w-40" aria-label="Minimum win percentage">
-          <SelectValue>{`Min win %: ${filters.minWin}`}</SelectValue>
+        <SelectTrigger className="w-full font-mono sm:w-80" aria-label="Minimum historical win rate">
+          <SelectValue>{`Minimum historical win rate: ${filters.minWin === 0 ? "Any" : `${filters.minWin}%`}`}</SelectValue>
         </SelectTrigger>
         <SelectContent>
-          {[75, 80, 90, 95].map((value) => (
+          {HISTORICAL_WIN_CHOICES.map((value) => (
             <SelectItem key={value} value={String(value)} className="font-mono">
-              {value}%
+              {value === 0 ? "Any" : `${value}%`}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={String(filters.minRoi)}
+        onValueChange={(value) => onChange({ minRoi: Number(value) as SearchFilters["minRoi"] })}
+      >
+        <SelectTrigger className="w-full font-mono sm:w-56" aria-label="Minimum net ROI">
+          <SelectValue>{`Minimum net ROI: ${filters.minRoi === 0 ? "Any" : `${filters.minRoi}%`}`}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {HISTORICAL_ROI_CHOICES.map((value) => (
+            <SelectItem key={value} value={String(value)} className="font-mono">
+              {value === 0 ? "Any" : `${value}%`}
             </SelectItem>
           ))}
         </SelectContent>
@@ -635,7 +666,7 @@ function filterItems(items: TimeArbitrageItem[], filters: SearchFilters, now: nu
       if (term && !item.name.toLocaleLowerCase().includes(term)) return false;
       if (filters.membership === "members" && !item.members) return false;
       if (filters.membership === "f2p" && item.members) return false;
-      return item.winPct >= filters.minWin && item.volume24h >= filters.minVolume;
+      return matchesHistoricalThresholds(item, filters.minWin, filters.minRoi) && item.volume24h >= filters.minVolume;
     })
     .sort((a, b) => {
       if (filters.sort === "win") return b.winPct - a.winPct;
@@ -871,7 +902,7 @@ function Record({ item, compact = false }: { item: TimeArbitrageItem; compact?: 
   return (
     <div className={compact ? "flex items-center gap-2" : "min-w-24"}>
       <div className="font-mono text-xs tabular-nums text-foreground">
-        {item.wins}/{item.trades}
+        {item.wins} wins / {item.trades} simulated trades
       </div>
       <div className="mt-1 flex items-center gap-1.5">
         <div className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted">
@@ -1003,6 +1034,9 @@ function ItemDetails({
       </Card>
       <Card className="rounded-lg border-border shadow-none">
         <CardContent className="space-y-2 p-3">
+          <DetailLine label="Historical sample" value={`${item.trades} simulated trades`} />
+          <DetailLine label="Average historical net ROI" value={signedPercent(item.avgNetPct)} />
+          <DetailLine label="Average losing trade" value={item.averageLossPct == null ? "No losing trades" : signedPercent(item.averageLossPct)} negative />
           <DetailLine label="Worst trade" value={`${signedPercent(item.worstNetPct)}`} negative />
           <DetailLine label="Lost >5%" value={`${item.lostOver5Count} of ${item.trades}`} />
           <DetailLine label="Buy limit" value={fmt(item.buyLimit)} />

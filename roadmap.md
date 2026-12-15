@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Update arbitrage win-rate choices/default, independent ROI, sample size and average loss; test filters on desktop and phone
 - [ ] Provide plugin icon/API caching instructions for Copilot
 - [ ] Improve phone tables, tabs, summary cards, search and chart controls
 - [ ] Widen main-page desktop container so all opportunity columns including Momentum are accessible
