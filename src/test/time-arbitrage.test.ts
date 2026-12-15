@@ -49,9 +49,24 @@ describe("time-of-day arbitrage analysis", () => {
       meanNetGp: 8,
       medianNetGp: 8,
       positiveSamples: 7,
+      lossOverFivePercent: 0,
     });
+    expect(result.test.meanNetReturnPercent).toBeCloseTo(8);
     expect(result.trainingStart).toBe(new Date((start + 24 * HOUR) * 1000).toISOString());
     expect(result.testStart).toBe(new Date((start + 8 * 24 * HOUR) * 1000).toISOString());
+  });
+
+  it("reports holdout win rate and losses greater than five percent", () => {
+    const result = analyzeTimeArbitrage(history(94), now);
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.test).toMatchObject({
+      samples: 7,
+      positiveSamples: 0,
+      lossOverFivePercent: 7,
+    });
+    expect(result.test.meanNetReturnPercent).toBeCloseTo(-7);
   });
 
   it("does not use an incomplete current hour or incomplete future test samples", () => {
