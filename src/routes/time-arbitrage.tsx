@@ -268,7 +268,7 @@ function TimeArbitragePage() {
     if (term.length < 2) return [];
     return data.items.filter((item) => item.name.toLowerCase().includes(term)).slice(0, 8);
   }, [data.items, query]);
-  const [candidates] = useState(() => prefilterUpcomingCandidates(data.items));
+  const candidates = useMemo(() => prefilterUpcomingCandidates(data.items), [data.items]);
   const candidateIds = useMemo(
     () => candidates.map((item) => item.id).sort((a, b) => a - b),
     [candidates],
