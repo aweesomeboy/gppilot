@@ -26,6 +26,20 @@ const ready = {
     worstValidationNetGp: 194,
     averageLosingDayNetGp: null,
     validationBuyHourVolumes: Array(7).fill(20),
+    trainingStart: "2025-12-25T00:00:00.000Z",
+    trainingEnd: "2026-01-24T00:00:00.000Z",
+    validationStart: "2026-01-24T00:00:00.000Z",
+    validationEnd: "2026-01-31T00:00:00.000Z",
+    historyUpdatedAt: "2026-01-30T23:00:00.000Z",
+    trainingObservations: 720,
+    validationMeanNetGp: 194,
+    hourlyTraining: Array.from({ length: 24 }, (_, hourUtc) => ({
+      hourUtc,
+      buyObservations: 30,
+      buyMedianGp: 100,
+      sellObservations: 30,
+      sellMedianGp: 300,
+    })),
     calendar: {
       weekday: Array.from({ length: 7 }, (_, bucket) => ({
         bucket,
@@ -53,7 +67,7 @@ describe("upcoming profile cache", () => {
     const now = 1_000_000;
     const cache: UpcomingProfileCache = { valid: createCachedUpcomingProfile(ready, now) };
     const raw = JSON.stringify({
-      version: 2,
+      version: 3,
       entries: {
         ...cache,
         expired: { expiresAt: now, analysis: ready },

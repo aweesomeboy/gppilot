@@ -1,6 +1,6 @@
 import type { UpcomingAnalysis, UpcomingProfile } from "./time-arbitrage";
 
-export const TIME_ARBITRAGE_CACHE_KEY = "osrs-upcoming-arbitrage-v2";
+export const TIME_ARBITRAGE_CACHE_KEY = "osrs-upcoming-arbitrage-v3";
 export const TIME_ARBITRAGE_CACHE_TTL = 60 * 60 * 1000;
 
 export type CachedUpcomingProfile = {
@@ -28,9 +28,12 @@ function isProfile(value: unknown): value is UpcomingProfile {
     "validationSamples",
     "validationLowerQuartileNetGp",
     "worstValidationNetGp",
+    "trainingObservations",
+    "validationMeanNetGp",
   ];
   const calendar = profile["calendar"];
   const volumes = profile["validationBuyHourVolumes"];
+  const hourlyTraining = profile["hourlyTraining"];
   const calendarRecord =
     calendar != null && typeof calendar === "object" ? (calendar as Record<string, unknown>) : null;
   const weekday = calendarRecord?.["weekday"];
@@ -51,6 +54,22 @@ function isProfile(value: unknown): value is UpcomingProfile {
     Array.isArray(month) &&
     month.length === 12 &&
     month.every((item, index) => isCalendarEvidence(item, index)) &&
+    typeof profile["trainingStart"] === "string" &&
+    Number.isFinite(Date.parse(profile["trainingStart"])) &&
+    typeof profile["trainingEnd"] === "string" &&
+    Number.isFinite(Date.parse(profile["trainingEnd"])) &&
+    typeof profile["validationStart"] === "string" &&
+    Number.isFinite(Date.parse(profile["validationStart"])) &&
+    typeof profile["validationEnd"] === "string" &&
+    Number.isFinite(Date.parse(profile["validationEnd"])) &&
+    typeof profile["historyUpdatedAt"] === "string" &&
+    Number.isFinite(Date.parse(profile["historyUpdatedAt"])) &&
+    Date.parse(profile["trainingStart"]) < Date.parse(profile["trainingEnd"]) &&
+    Date.parse(profile["trainingEnd"]) === Date.parse(profile["validationStart"]) &&
+    Date.parse(profile["validationStart"]) < Date.parse(profile["validationEnd"]) &&
+    Array.isArray(hourlyTraining) &&
+    hourlyTraining.length === 24 &&
+    hourlyTraining.every((item, index) => isHourlyTrainingEvidence(item, index)) &&
     typeof profile["validationDays"] === "number" &&
     profile["validationDays"] === 7 &&
     typeof profile["buyHourUtc"] === "number" &&
@@ -62,6 +81,22 @@ function isProfile(value: unknown): value is UpcomingProfile {
     typeof profile["positiveDays"] === "number" &&
     profile["positiveDays"] >= 0 &&
     profile["positiveDays"] <= 7
+  );
+}
+
+function isHourlyTrainingEvidence(value: unknown, hour: number) {
+  if (!value || typeof value !== "object") return false;
+  const evidence = value as Record<string, unknown>;
+  return (
+    evidence["hourUtc"] === hour &&
+    typeof evidence["buyObservations"] === "number" &&
+    Number.isFinite(evidence["buyObservations"]) &&
+    (evidence["buyMedianGp"] === null ||
+      (typeof evidence["buyMedianGp"] === "number" && Number.isFinite(evidence["buyMedianGp"]))) &&
+    typeof evidence["sellObservations"] === "number" &&
+    Number.isFinite(evidence["sellObservations"]) &&
+    (evidence["sellMedianGp"] === null ||
+      (typeof evidence["sellMedianGp"] === "number" && Number.isFinite(evidence["sellMedianGp"])))
   );
 }
 
@@ -96,6 +131,7 @@ function isAnalysis(value: unknown): value is UpcomingAnalysis {
       "insufficient-history",
       "stale-history",
       "no-hourly-pattern",
+      "no-profitable-training-pattern",
       "no-profitable-validation",
     ].includes(String(analysis["reason"]))
   );
@@ -111,7 +147,7 @@ export function parseUpcomingProfileCache(
     if (!stored || typeof stored !== "object") return {};
     const data = stored as Record<string, unknown>;
     const entries = data["entries"];
-    if (data["version"] !== 2 || !entries || typeof entries !== "object") return {};
+    if (data["version"] !== 3 || !entries || typeof entries !== "object") return {};
     return Object.fromEntries(
       Object.entries(entries).filter(([, value]) => {
         if (!value || typeof value !== "object") return false;
@@ -129,7 +165,7 @@ export function parseUpcomingProfileCache(
 }
 
 export function serializeUpcomingProfileCache(entries: UpcomingProfileCache) {
-  return JSON.stringify({ version: 2, entries });
+  return JSON.stringify({ version: 3, entries });
 }
 
 export function createCachedUpcomingProfile(analysis: UpcomingAnalysis, nowMs = Date.now()) {

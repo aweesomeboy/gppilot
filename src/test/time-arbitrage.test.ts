@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   allocateUpcomingBankroll,
   analyzeTimeArbitrage,
+  calculateUpcomingTradePlan,
   formatTimeArbitrageRange,
   formatLocalArbitrageTime,
   formatLocalTimeContext,
@@ -11,6 +12,7 @@ import {
   prefilterUpcomingCandidates,
   rankUpcomingSuggestions,
   rankTimeArbitrageItems,
+  upcomingTradeWindow,
   upcomingTimingSignal,
   upcomingUtcHourTimestamp,
   type TimeArbitrageAnalysis,
@@ -443,6 +445,18 @@ describe("time-of-day arbitrage analysis", () => {
         avgHigh: 1_000,
         avgLow: 1_000,
       },
+      {
+        id: 5,
+        name: "Unknown daily volume",
+        icon: "",
+        members: false,
+        limit: 10,
+        highVol: 5_000,
+        lowVol: 5_000,
+        dailyVolumeKnown: false,
+        avgHigh: 1_000,
+        avgLow: 1_000,
+      },
     ];
 
     expect(prefilterUpcomingCandidates(items).map(({ id }) => id)).toEqual([7, 8, 1]);
@@ -481,6 +495,103 @@ describe("time-of-day arbitrage analysis", () => {
         validationSamples: 6,
       });
     }
+  });
+
+  it("orders the planned buy and sell windows across midnight", () => {
+    const window = upcomingTradeWindow(22, 1, Date.parse("2026-12-15T23:30:00.000Z"));
+
+    expect(new Date(window.buyAtMs).toISOString()).toBe("2026-12-16T22:00:00.000Z");
+    expect(new Date(window.sellAtMs).toISOString()).toBe("2026-12-17T01:00:00.000Z");
+    expect(window).toMatchObject({ hoursUntilBuy: 23, holdingHours: 3 });
+  });
+
+  it("reports distinct training and seven-day validation periods and sample counts", () => {
+    const result = analyzeUpcomingArbitrage(upcomingHistory(), 100, upcomingNow);
+
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+    expect(result.profile.trainingStart).toBe("2026-01-01T00:00:00.000Z");
+    expect(result.profile.trainingEnd).toBe("2026-01-24T00:00:00.000Z");
+    expect(result.profile.validationStart).toBe("2026-01-24T00:00:00.000Z");
+    expect(result.profile.validationEnd).toBe("2026-01-31T00:00:00.000Z");
+    expect(result.profile.trainingObservations).toBe(23 * 24);
+    expect(result.profile.validationSamples).toBe(7);
+    expect(result.profile.hourlyTraining[2]).toMatchObject({
+      hourUtc: 2,
+      buyObservations: 23,
+      buyMedianGp: 100,
+    });
+  });
+
+  it("does not turn unknown hourly volume into a zero-volume or profitable pattern", () => {
+    const points = upcomingHistory().map((point) =>
+      point.timestamp < Date.UTC(2026, 0, 24) / 1000
+        ? { ...point, highPriceVolume: null, lowPriceVolume: null }
+        : point,
+    );
+
+    expect(analyzeUpcomingArbitrage(points, 100, upcomingNow)).toMatchObject({
+      status: "excluded",
+      reason: "no-hourly-pattern",
+    });
+  });
+
+  it("rounds GE tax per item, including exemption and cap, in plan totals", () => {
+    const result = analyzeUpcomingArbitrage(upcomingHistory(), 100, upcomingNow);
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+
+    const plan = calculateUpcomingTradePlan(
+      { ...result.profile, targetBuyGp: 50, targetSellGp: 75, cycleQuantity: 3 },
+      100,
+      1_000,
+      3,
+    );
+    expect(plan).toMatchObject({
+      quantity: 3,
+      capitalRequiredGp: 150,
+      taxPerItemGp: 1,
+      totalGeTaxGp: 3,
+      netProfitPerItemGp: 24,
+      estimatedNetProfitGp: 72,
+    });
+    expect(
+      calculateUpcomingTradePlan(
+        { ...result.profile, targetBuyGp: 40, targetSellGp: 49, cycleQuantity: 1 },
+        100,
+        100,
+        1,
+      ).taxPerItemGp,
+    ).toBe(0);
+    expect(
+      calculateUpcomingTradePlan(
+        {
+          ...result.profile,
+          targetBuyGp: 1,
+          targetSellGp: 250_000_001,
+          cycleQuantity: 1,
+        },
+        100,
+        300_000_000,
+        1,
+      ).taxPerItemGp,
+    ).toBe(5_000_000);
+  });
+
+  it("bounds a chosen quantity by cash, the known four-hour limit, and observed history", () => {
+    const result = analyzeUpcomingArbitrage(upcomingHistory(), 100, upcomingNow);
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") return;
+
+    expect(calculateUpcomingTradePlan(result.profile, 100, 550, 20)).toMatchObject({
+      quantity: 5,
+      maxQuantity: 5,
+      capitalRequiredGp: 500,
+    });
+    expect(calculateUpcomingTradePlan(result.profile, 3, 10_000, 20)).toMatchObject({
+      quantity: 3,
+      maxQuantity: 3,
+    });
   });
 
   it("chooses the training winner before evaluating its validation results", () => {
