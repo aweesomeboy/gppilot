@@ -88,11 +88,17 @@ type UpcomingScanResult = {
   cacheUpdates: UpcomingProfileCache;
 };
 
+type UpcomingScanProgress = {
+  key: string;
+  entries: UpcomingScanEntry[];
+};
+
 async function loadUpcomingProfiles(
   items: Array<Pick<MarketItem, "id" | "limit">>,
   queryClient: ReturnType<typeof useQueryClient>,
   nowMs: number,
   cachedProfiles: UpcomingProfileCache,
+  onEntry?: (entry: UpcomingScanEntry) => void,
 ): Promise<UpcomingScanResult> {
   const results: UpcomingScanEntry[] = new Array(items.length);
   const cacheUpdates: UpcomingProfileCache = {};
@@ -115,11 +121,13 @@ async function loadUpcomingProfiles(
           const analysis = analyzeUpcomingArbitrage(points, item.limit, nowMs);
           results[index] = { id: item.id, analysis };
           cacheUpdates[String(item.id)] = createCachedUpcomingProfile(analysis, nowMs);
+          onEntry?.(results[index]!);
         } catch (error) {
           results[index] = {
             id: item.id,
             error: error instanceof Error ? error.message : "Price history request failed",
           };
+          onEntry?.(results[index]!);
         }
       }
     },
@@ -174,6 +182,7 @@ function TimeArbitragePage() {
   const [profileCache, setProfileCache] = useState<UpcomingProfileCache>({});
   const [profileCacheReady, setProfileCacheReady] = useState(false);
   const [cacheError, setCacheError] = useState("");
+  const [scanProgress, setScanProgress] = useState<UpcomingScanProgress | null>(null);
   const [filters, setFilters] = useState(() => {
     const initial = emptyFilters();
     initial.ranges = {
@@ -228,6 +237,7 @@ function TimeArbitragePage() {
   }, [data.items, query]);
   const candidates = useMemo(() => prefilterUpcomingCandidates(data.items), [data.items]);
   const candidateIds = useMemo(() => candidates.map((item) => item.id), [candidates]);
+  const scanProgressKey = JSON.stringify(candidateIds);
   const cachedPreview = useMemo<UpcomingScanResult>(
     () => ({
       entries: candidates.flatMap((item) => {
@@ -242,7 +252,16 @@ function TimeArbitragePage() {
   );
   const upcomingScan = useQuery({
     queryKey: ["time-arbitrage-upcoming", candidateIds],
-    queryFn: () => loadUpcomingProfiles(candidates, queryClient, nowMs ?? Date.now(), profileCache),
+    queryFn: () =>
+      loadUpcomingProfiles(candidates, queryClient, nowMs ?? Date.now(), profileCache, (entry) =>
+        setScanProgress((current) => {
+          const entries =
+            current?.key === scanProgressKey
+              ? current.entries.filter((existing) => existing.id !== entry.id)
+              : [];
+          return { key: scanProgressKey, entries: [...entries, entry] };
+        }),
+      ),
     enabled: profileCacheReady && localContext != null && candidates.length > 0,
     staleTime: TIME_ARBITRAGE_CACHE_TTL,
     ...(profileCacheReady ? { placeholderData: cachedPreview } : {}),
@@ -252,11 +271,22 @@ function TimeArbitragePage() {
     if (updates && Object.keys(updates).length > 0)
       setProfileCache((current) => ({ ...current, ...updates }));
   }, [upcomingScan.data]);
+  const scanEntries = useMemo(() => {
+    const entriesById = new Map(
+      (upcomingScan.data?.entries ?? []).map((entry) => [entry.id, entry]),
+    );
+    if (scanProgress?.key === scanProgressKey)
+      for (const entry of scanProgress.entries) entriesById.set(entry.id, entry);
+    return candidateIds.flatMap((id) => {
+      const entry = entriesById.get(id);
+      return entry ? [entry] : [];
+    });
+  }, [upcomingScan.data, scanProgress, scanProgressKey, candidateIds]);
   const itemById = useMemo(() => new Map(data.items.map((item) => [item.id, item])), [data.items]);
   const rankedSuggestions = useMemo(() => {
-    if (!upcomingScan.data || nowMs == null) return [];
+    if (scanEntries.length === 0 || nowMs == null) return [];
     return rankUpcomingSuggestions(
-      upcomingScan.data.entries.flatMap((entry) => {
+      scanEntries.flatMap((entry) => {
         const item = itemById.get(entry.id);
         if (!item || !entry.analysis) return [];
         return [
@@ -279,7 +309,7 @@ function TimeArbitragePage() {
       nowMs,
       cash,
     );
-  }, [upcomingScan.data, nowMs, itemById, cash]);
+  }, [scanEntries, nowMs, itemById, cash]);
   const visibleSuggestions = useMemo(() => {
     if (cashInvalid) return [];
     const opportunityRanges = Object.fromEntries(
@@ -395,10 +425,8 @@ function TimeArbitragePage() {
         )}
         {upcomingScan.isFetching && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
-            Analyzing eligible hourly histories
-            {upcomingScan.data?.entries.length
-              ? "; cached profiles are visible while new histories load…"
-              : "; filters will apply locally when analysis completes…"}
+            Analyzing eligible hourly histories ({scanEntries.length} of {candidates.length}{" "}
+            available); matching results appear as each history finishes.
           </p>
         )}
         {upcomingScan.isError && (
@@ -417,14 +445,13 @@ function TimeArbitragePage() {
             </Button>
           </div>
         )}
-        {upcomingScan.data?.entries.some((entry) => entry.error) && (
+        {scanEntries.some((entry) => entry.error) && (
           <p role="status" className="mt-3 text-xs text-muted-foreground">
-            History unavailable for{" "}
-            {upcomingScan.data.entries.filter((entry) => entry.error).length} item(s); other results
-            remain available. Click Retry to rescan.
+            History unavailable for {scanEntries.filter((entry) => entry.error).length} item(s);
+            other results remain available. Click Retry to rescan.
           </p>
         )}
-        {upcomingScan.data && visibleSuggestions.length > 0 && (
+        {scanEntries.length > 0 && visibleSuggestions.length > 0 && (
           <div
             role="region"
             aria-label="Upcoming arbitrage suggestions table"
@@ -628,7 +655,7 @@ function TimeArbitragePage() {
             </p>
           </div>
         )}
-        {upcomingScan.data && visibleSuggestions.length === 0 && (
+        {!upcomingScan.isFetching && upcomingScan.data && visibleSuggestions.length === 0 && (
           <p role="status" className="mt-4 text-sm text-muted-foreground">
             No validated suggestions match these cash, membership, win-rate, and timing filters.
           </p>
