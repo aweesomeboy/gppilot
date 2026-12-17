@@ -5,11 +5,13 @@ import {
   geTax,
   median,
   minutesUntilBuy,
+  opportunityQualityScore,
   percentileRank,
   quantile,
   volume24,
   wilsonLower,
 } from "@/lib/arbitrage/pattern";
+import { quoteTime, windowLabel } from "@/lib/arbitrage/format";
 
 describe("arbitrage pattern maths", () => {
   it("applies tax exemptions and the 5m cap", () => {
@@ -23,6 +25,29 @@ describe("arbitrage pattern maths", () => {
     expect(quantile([1, 2, 3, 4], 0.75)).toBe(3);
     expect(wilsonLower(8, 10)).toBe(49);
     expect(percentileRank(2, [1, 2, 3], true)).toBe(0.5);
+  });
+  it("scores current entry fit, confidence, return, limit profit, and evidence", () => {
+    const strong = {
+      priceAligned: true,
+      confidenceScore: 100,
+      netRoiRank: 1,
+      netLimitProfitRank: 1,
+      activityRank: 1,
+      sampleRank: 1,
+    };
+    expect(opportunityQualityScore(strong)).toBe(100);
+    expect(opportunityQualityScore({ ...strong, priceAligned: false })).toBe(65);
+    expect(
+      opportunityQualityScore({
+        ...strong,
+        priceAligned: false,
+        confidenceScore: 0,
+        netRoiRank: Number.NaN,
+        netLimitProfitRank: -1,
+        activityRank: 2,
+        sampleRank: 0,
+      }),
+    ).toBe(5);
   });
   it("buckets and cleans Gloop observations", () => {
     const result = bucketGloop([
@@ -69,5 +94,12 @@ describe("arbitrage pattern maths", () => {
   it("counts the minutes until the next UTC entry window", () => {
     const now = Date.UTC(2026, 0, 1, 11, 30);
     expect(minutesUntilBuy(12, now)).toBe(30);
+  });
+  it("displays UTC pattern windows in the browser's European timezone", () => {
+    expect(windowLabel(12, 6, Date.UTC(2026, 0, 1), "Europe/Ljubljana")).toBe("13:00–19:00 CET");
+    expect(windowLabel(12, 6, Date.UTC(2026, 6, 1), "Europe/Ljubljana")).toBe("14:00–20:00 CEST");
+  });
+  it("formats local quote timestamps using the 24-hour clock", () => {
+    expect(quoteTime(Date.UTC(2026, 0, 1, 12) / 1000, "Europe/Ljubljana")).toBe("Jan 1, 13:00 CET");
   });
 });
