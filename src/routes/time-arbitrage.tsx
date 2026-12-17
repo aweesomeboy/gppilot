@@ -34,7 +34,7 @@ type Row = {
 type Filters = {
   q: string;
   members: "all" | "members" | "f2p";
-  hold: number;
+  netLimit: number;
   roi: number;
   volume: number;
   sort: string;
@@ -176,7 +176,7 @@ function TimeArbitrageView() {
   const [filters, setFilters] = useState<Filters>({
     q: "",
     members: "all",
-    hold: 360,
+    netLimit: 0,
     roi: 0,
     volume: 1000,
     sort: "soonest",
@@ -269,11 +269,11 @@ function TimeArbitrageView() {
       rows.map((row) => {
         const pattern =
           row.history && row.quoteHistory
-            ? findPattern(row.history, row.quoteHistory, filters.hold, row.item.name)
+            ? findPattern(row.history, row.quoteHistory, 360, row.item.name)
             : null;
         return { ...row, pattern: { pattern, ...enrichPattern(row, pattern) } };
       }),
-    [rows, filters.hold],
+    [rows],
   );
 
   const visible = useMemo(
@@ -289,7 +289,14 @@ function TimeArbitrageView() {
   const matches = useMemo(
     () =>
       visible
-        .filter((row) => row.pattern.pattern && row.pattern.pattern.netRoi >= filters.roi)
+        .filter(
+          (row) =>
+            row.pattern.pattern &&
+            row.pattern.pattern.netRoi >= filters.roi &&
+            (filters.netLimit === 0 ||
+              (row.pattern.netProfitLimitGp != null &&
+                row.pattern.netProfitLimitGp >= filters.netLimit)),
+        )
         .map((row) => {
           const pattern = row.pattern.pattern!;
           return {
@@ -479,17 +486,19 @@ function TimeArbitrageView() {
           </select>
         </div>
         <div className="live-field">
-          <label htmlFor="hold">Minimum hold</label>
+          <label htmlFor="net-limit">Minimum per limit net</label>
           <select
-            id="hold"
+            id="net-limit"
             className="live-control"
-            value={filters.hold}
-            onChange={(e) => setFilters({ ...filters, hold: Number(e.target.value) })}
+            value={filters.netLimit}
+            onChange={(e) => setFilters({ ...filters, netLimit: Number(e.target.value) })}
           >
-            <option value="360">6h+</option>
-            <option value="720">12h+</option>
-            <option value="1080">18h+</option>
-            <option value="1440">24h+</option>
+            <option value="0">Any</option>
+            <option value="100000">100k+ gp</option>
+            <option value="500000">500k+ gp</option>
+            <option value="1000000">1m+ gp</option>
+            <option value="5000000">5m+ gp</option>
+            <option value="10000000">10m+ gp</option>
           </select>
         </div>
         <div className="live-field">
@@ -750,7 +759,7 @@ function TimeArbitrageView() {
                 : "Pattern results will appear after history loads."}
             </strong>
             <p>
-              A zero-result scan means no item passed the chosen net ROI, hold, volume, and
+              A zero-result scan means no item passed the chosen net ROI, per-limit net, volume, and
               membership filters.
             </p>
           </div>
