@@ -9,6 +9,7 @@ import {
   median,
   minutesUntilBuy,
   percentileRank,
+  TOP_N,
   type ArbitragePattern,
   type GloopPoint,
   type WikiCandle,
@@ -35,7 +36,7 @@ type Filters = {
   q: string;
   members: "all" | "members" | "f2p";
   netLimit: number;
-  roi: number;
+  roi: string;
   volume: number;
   sort: string;
 };
@@ -65,11 +66,13 @@ function PriceBoxes({
   row,
   pattern,
   nowMs,
+  timeZone,
   compact = false,
 }: {
   row: Row;
   pattern: ArbitragePattern | null;
   nowMs: number;
+  timeZone: string;
   compact?: boolean;
 }) {
   const live = liveQuote(row, pattern, nowMs);
@@ -84,7 +87,7 @@ function PriceBoxes({
         <strong>{gp(pattern?.buyGp)}</strong>
         {pattern && (
           <>
-            <div className="live-note">{windowLabel(pattern.entryHour)}</div>
+            <div className="live-note">{windowLabel(pattern.entryHour, 6, nowMs, timeZone)}</div>
             <div className="live-countdown">{countdown(pattern.entryHour, nowMs)}</div>
           </>
         )}
@@ -99,7 +102,9 @@ function PriceBoxes({
       <div className="live-price sell">
         <small>SELL TARGET · historical avg high</small>
         <strong>{gp(pattern?.sellGp)}</strong>
-        {pattern && <div className="live-note">{windowLabel(pattern.exitHour)}</div>}
+        {pattern && (
+          <div className="live-note">{windowLabel(pattern.exitHour, 6, nowMs, timeZone)}</div>
+        )}
       </div>
     </div>
   );
@@ -177,7 +182,7 @@ function TimeArbitrageView() {
     q: "",
     members: "all",
     netLimit: 0,
-    roi: 0,
+    roi: "0",
     volume: 1000,
     sort: "soonest",
   });
@@ -193,11 +198,14 @@ function TimeArbitrageView() {
   const [errorText, setErrorText] = useState(""),
     [nowMs, setNowMs] = useState(() => Date.now()),
     [refreshKey, setRefreshKey] = useState(0);
+  const [maxItems, setMaxItems] = useState(TOP_N);
+  const [timeZone, setTimeZone] = useState("UTC");
   const [alertsOn, setAlertsOn] = useState(false),
     [alertStatus, setAlertStatus] = useState("Alerts off");
   const alerted = useRef(new Set<string>());
 
   useEffect(() => {
+    setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(id);
@@ -217,7 +225,9 @@ function TimeArbitrageView() {
         if (cancelled) return;
         setMapped(universe.mapped);
         setAsOf(universe.asOf);
-        const initial: Row[] = universe.candidates.map((c) => ({ ...c, volume24: 0 })) as Row[];
+        const initial: Row[] = universe.candidates
+          .slice(0, maxItems)
+          .map((c) => ({ ...c, volume24: 0 })) as Row[];
         setCandidates(initial);
         setStatus("history");
         setProgress("Loading 90-day Weird Gloop history and 30-day buy/sell candles…");
@@ -262,7 +272,7 @@ function TimeArbitrageView() {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, maxItems]);
 
   const computed = useMemo(
     () =>
@@ -289,14 +299,17 @@ function TimeArbitrageView() {
   const matches = useMemo(
     () =>
       visible
-        .filter(
-          (row) =>
-            row.pattern.pattern &&
-            row.pattern.pattern.netRoi >= filters.roi &&
+        .filter((row) => {
+          const pattern = row.pattern.pattern;
+          if (!pattern) return false;
+          const minimumRoi = filters.roi.trim() === "" ? 0 : Number(filters.roi);
+          return (
+            (!Number.isFinite(minimumRoi) || pattern.netRoi >= minimumRoi) &&
             (filters.netLimit === 0 ||
               (row.pattern.netProfitLimitGp != null &&
-                row.pattern.netProfitLimitGp >= filters.netLimit)),
-        )
+                row.pattern.netProfitLimitGp >= filters.netLimit))
+          );
+        })
         .map((row) => {
           const pattern = row.pattern.pattern!;
           return {
@@ -509,7 +522,7 @@ function TimeArbitrageView() {
             step="0.5"
             className="live-control"
             value={filters.roi}
-            onChange={(e) => setFilters({ ...filters, roi: Number(e.target.value) || 0 })}
+            onChange={(e) => setFilters({ ...filters, roi: e.target.value })}
           />
         </div>
         <div className="live-field">
@@ -540,6 +553,22 @@ function TimeArbitrageView() {
             <option value="gross">Highest gross GP / item</option>
             <option value="repeat">Repeat rate</option>
             <option value="volume">24h history volume</option>
+          </select>
+        </div>
+        <div className="live-field">
+          <label htmlFor="max-items">Maximum items to scan</label>
+          <select
+            id="max-items"
+            className="live-control"
+            value={maxItems}
+            onChange={(e) => setMaxItems(Number(e.target.value))}
+          >
+            <option value="10">Top 10</option>
+            <option value="20">Top 20</option>
+            <option value="40">Top 40</option>
+            <option value="80">Top 80</option>
+            <option value="120">Top 120</option>
+            <option value={TOP_N}>Top {TOP_N}</option>
           </select>
         </div>
         <div className="live-foot">
@@ -577,7 +606,7 @@ function TimeArbitrageView() {
           {progress}
           {failed > 0 ? ` · ${failed} history requests unavailable` : ""}
         </div>
-        <div>{asOf ? `Latest observed quote ${quoteTime(asOf)}` : ""}</div>
+        <div>{asOf ? `Latest observed quote ${quoteTime(asOf, timeZone)}` : ""}</div>
       </div>
       {entryWatch.length > 0 && (
         <div className="live-alerts" role="status">
@@ -631,7 +660,12 @@ function TimeArbitrageView() {
                 The 90-day price pattern is learned first, then checked against later real buy/sell
                 candles. Past matches are not a forecast.
               </p>
-              <PriceBoxes row={featured} pattern={featurePattern} nowMs={nowMs} />
+              <PriceBoxes
+                row={featured}
+                pattern={featurePattern}
+                nowMs={nowMs}
+                timeZone={timeZone}
+              />
               <div className="live-pills">
                 <span className="live-pill">
                   {pct(featurePattern?.netRoi)} net ROI · {pct(featurePattern?.roi)} gross
@@ -696,7 +730,7 @@ function TimeArbitrageView() {
                 ? "90-day Weird Gloop history · 6h pattern windows"
                 : "90-day historical lookback"}
             </span>
-            <span className="live-pill">UTC cycle times</span>
+            <span className="live-pill">Local times · {timeZone}</span>
           </div>
         </article>
         <Chart row={chartRow} />
@@ -707,7 +741,7 @@ function TimeArbitrageView() {
             <h3>Patterns with buy and sell prices</h3>
             <p>
               {filters.sort === "soonest"
-                ? "Sorted by next UTC buy window"
+                ? "Sorted by next local buy window"
                 : filters.sort === "balanced"
                   ? "Equal-weight score: next window + net ROI + net GP / limit"
                   : "Sorted by selected net-market metric"}{" "}
@@ -729,7 +763,7 @@ function TimeArbitrageView() {
                       {pct(p.netRoi)} net
                     </span>
                   </div>
-                  <PriceBoxes row={m} pattern={p} nowMs={nowMs} compact />
+                  <PriceBoxes row={m} pattern={p} nowMs={nowMs} timeZone={timeZone} compact />
                   <div className="live-meta">
                     {gp(p.netProfitGp)} net/item · gross {gp(p.profitGp)} ·{" "}
                     {m.pattern.buyLimit
@@ -781,7 +815,7 @@ function TimeArbitrageView() {
             <thead>
               <tr>
                 {[
-                  "Item / UTC windows",
+                  "Item / local windows",
                   "Market",
                   "Current high-side quote",
                   "Current low-side buy reference",
@@ -799,7 +833,7 @@ function TimeArbitrageView() {
               </tr>
             </thead>
             <tbody>
-              {sortedVisible.slice(0, 80).map((row) => {
+              {sortedVisible.slice(0, maxItems).map((row) => {
                 const p = row.pattern.pattern;
                 const live = liveQuote(row, p, nowMs);
                 const mins = minutesUntilBuy(p?.entryHour ?? null, nowMs);
@@ -811,9 +845,12 @@ function TimeArbitrageView() {
                       {p && (
                         <div className="live-item-times">
                           <span className="live-time-buy">
-                            BUY {countdown(p.entryHour, nowMs)} · {windowLabel(p.entryHour)}
+                            BUY {countdown(p.entryHour, nowMs)} ·{" "}
+                            {windowLabel(p.entryHour, 6, nowMs, timeZone)}
                           </span>
-                          <span className="live-time-sell">SELL {windowLabel(p.exitHour)}</span>
+                          <span className="live-time-sell">
+                            SELL {windowLabel(p.exitHour, 6, nowMs, timeZone)}
+                          </span>
                           <span
                             className={`live-confirmation ${live.priceAligned ? "good" : "watch"}`}
                           >
@@ -876,11 +913,12 @@ function TimeArbitrageView() {
       </section>
       <div className="live-method">
         <div>
-          <strong>Method.</strong> Scan the 80 mapped items with the most actual last-hour volume.
-          Weird Gloop’s real 90-day price/volume observations are grouped into UTC 6h windows; the
-          first 70% selects a recurring entry window and a 6–72h pattern horizon. The later period
-          is tested against the overlapping OSRS Wiki 30-day 6h history. Historical confidence is
-          the 95% Wilson lower bound of net-positive holdout trades; risk is 100 minus that score.
+          <strong>Method.</strong> Scan up to the selected maximum of the mapped items with the most
+          actual last-hour volume. Weird Gloop’s real 90-day price/volume observations are grouped
+          into UTC 6h windows; the first 70% selects a recurring entry window and a 6–72h pattern
+          horizon. The later period is tested against the overlapping OSRS Wiki 30-day 6h history.
+          Historical confidence is the 95% Wilson lower bound of net-positive holdout trades; risk
+          is 100 minus that score.
         </div>
         <div>
           <strong>Trade and liquidity caveats.</strong> Historical buy references use Wiki average

@@ -10,6 +10,7 @@ import {
   volume24,
   wilsonLower,
 } from "@/lib/arbitrage/pattern";
+import { quoteTime, windowLabel } from "@/lib/arbitrage/format";
 
 describe("arbitrage pattern maths", () => {
   it("applies tax exemptions and the 5m cap", () => {
@@ -69,5 +70,12 @@ describe("arbitrage pattern maths", () => {
   it("counts the minutes until the next UTC entry window", () => {
     const now = Date.UTC(2026, 0, 1, 11, 30);
     expect(minutesUntilBuy(12, now)).toBe(30);
+  });
+  it("displays UTC pattern windows in the browser's European timezone", () => {
+    expect(windowLabel(12, 6, Date.UTC(2026, 0, 1), "Europe/Ljubljana")).toBe("13:00–19:00 CET");
+    expect(windowLabel(12, 6, Date.UTC(2026, 6, 1), "Europe/Ljubljana")).toBe("14:00–20:00 CEST");
+  });
+  it("formats local quote timestamps using the 24-hour clock", () => {
+    expect(quoteTime(Date.UTC(2026, 0, 1, 12) / 1000, "Europe/Ljubljana")).toBe("Jan 1, 13:00 CET");
   });
 });

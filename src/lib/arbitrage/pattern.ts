@@ -1,4 +1,4 @@
-export const TOP_N = 80;
+export const TOP_N = 160;
 export const STEP = 21600;
 export const MAX_HOLD_STEPS = 12;
 export const TAX_RATE = 0.02;

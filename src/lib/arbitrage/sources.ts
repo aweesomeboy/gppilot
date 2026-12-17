@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { bucketGloop, volume24, type GloopPoint, type WikiCandle } from "./pattern";
+import { bucketGloop, TOP_N, volume24, type GloopPoint, type WikiCandle } from "./pattern";
 
 export const WIKI = "https://prices.runescape.wiki/api/v2/osrs";
 const UA = { "User-Agent": "GpPilot OSRS market alerts" };
@@ -76,7 +76,7 @@ export const getArbitrageUniverse = createServerFn({ method: "GET" }).handler(as
     })
     .filter((value): value is Candidate => value !== null)
     .sort((a, b) => b.volume1h - a.volume1h)
-    .slice(0, 80);
+    .slice(0, TOP_N);
   const times = [...candidates]
     .flatMap(({ quote }) => [quote.highTime, quote.lowTime])
     .filter((t) => t > 0);
