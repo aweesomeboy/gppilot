@@ -12,6 +12,23 @@ export type WikiCandle = {
   highPriceVolume: number;
   lowPriceVolume: number;
 };
+export type LongRangeLookback = "6m" | "1y";
+export type LongRangeHistory = {
+  id: number;
+  lookback: LongRangeLookback;
+  data: { timestamp: number; price: number }[];
+  timestep: number;
+};
+export type LongRangeRegimeSummary = {
+  observationCount: number;
+  coverageDays: number;
+  timestep: number;
+  firstPeriodMedian: number | null;
+  recentPeriodMedian: number | null;
+  previousPeriodMedian: number | null;
+  periodChangePct: number | null;
+  recentChangePct: number | null;
+};
 export type HistoricalCycle = {
   buyAt: number;
   sellAt: number;
@@ -173,6 +190,60 @@ export function volume24(points: GloopPoint[]) {
   return points
     .filter((p) => Number.isFinite(p.timestamp) && p.timestamp >= last - 86_400_000)
     .reduce((sum, p) => sum + Math.max(0, Number.isFinite(p.volume) ? p.volume : 0), 0);
+}
+
+export function summarizeLongRangeRegime(
+  history: Pick<LongRangeHistory, "data" | "timestep">,
+): LongRangeRegimeSummary {
+  const points = history.data
+    .filter(
+      (point) =>
+        Number.isFinite(point.timestamp) &&
+        Number.isFinite(point.price) &&
+        point.timestamp > 0 &&
+        point.price > 0,
+    )
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const first = points[0]?.timestamp;
+  const last = points[points.length - 1]?.timestamp;
+  const windowSeconds = 30 * 86400;
+  const medianInWindow = (start: number, end: number) => {
+    const values = points
+      .filter((point) => point.timestamp >= start && point.timestamp < end)
+      .map((point) => point.price);
+    return values.length >= 3 ? median(values) : null;
+  };
+  const firstPeriodMedian =
+    first != null && history.timestep > 0 ? medianInWindow(first, first + windowSeconds) : null;
+  const recentPeriodMedian =
+    last != null && history.timestep > 0
+      ? medianInWindow(last - windowSeconds + history.timestep, last + history.timestep)
+      : null;
+  const previousPeriodMedian =
+    last != null && history.timestep > 0
+      ? medianInWindow(
+          last - 2 * windowSeconds + history.timestep,
+          last - windowSeconds + history.timestep,
+        )
+      : null;
+  const coverageDays =
+    first != null && last != null && history.timestep > 0
+      ? Math.max(0, (last - first + history.timestep) / 86400)
+      : 0;
+  const percentChange = (from: number | null, to: number | null) =>
+    from != null && to != null && from > 0 ? (to / from - 1) * 100 : null;
+
+  return {
+    observationCount: points.length,
+    coverageDays,
+    timestep: history.timestep,
+    firstPeriodMedian,
+    recentPeriodMedian,
+    previousPeriodMedian,
+    periodChangePct:
+      coverageDays >= 60 ? percentChange(firstPeriodMedian, recentPeriodMedian) : null,
+    recentChangePct: percentChange(previousPeriodMedian, recentPeriodMedian),
+  };
 }
 
 export type ArbitragePattern = {
