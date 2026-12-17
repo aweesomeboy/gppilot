@@ -3,12 +3,14 @@ import {
   bucketGloop,
   findPattern,
   geTax,
+  liveQuote,
   median,
   minutesUntilBuy,
   opportunityQualityScore,
   percentileRank,
   quantile,
   volume24,
+  walkForwardCycles,
   wilsonLower,
 } from "@/lib/arbitrage/pattern";
 import { quoteTime, windowLabel } from "@/lib/arbitrage/format";
@@ -91,9 +93,52 @@ describe("arbitrage pattern maths", () => {
     };
     expect(findPattern(history, quoteHistory, 360, "Rune item")).not.toBeNull();
   });
+  it("uses only pre-fold data to build walk-forward cycles", () => {
+    const history = {
+      timestep: 21600,
+      data: Array.from({ length: 90 * 4 }, (_, i) => ({
+        timestamp: i * 21600,
+        price: [100, 120, 110, 110][i % 4]!,
+      })),
+    };
+    const quoteHistory = {
+      timestep: 21600,
+      data: Array.from({ length: 30 * 4 }, (_, i) => ({
+        timestamp: (60 * 4 + i) * 21600,
+        avgLowPrice: 100,
+        avgHighPrice: 120,
+        highPriceVolume: 100,
+        lowPriceVolume: 100,
+      })),
+    };
+    const changedFuture = {
+      ...history,
+      data: history.data.map((point) =>
+        point.timestamp >= 70 * 86400 ? { ...point, price: 500 } : point,
+      ),
+    };
+    const original = walkForwardCycles(history, quoteHistory);
+    const changed = walkForwardCycles(changedFuture, quoteHistory);
+    const firstFoldStart = 63 * 86400 * 1000;
+    expect(original.length).toBeGreaterThan(0);
+    expect(original.filter((cycle) => cycle.buyAt < 70 * 86400 * 1000)).toEqual(
+      changed.filter((cycle) => cycle.buyAt < 70 * 86400 * 1000),
+    );
+    expect(original[0]!.buyAt).toBeGreaterThanOrEqual(firstFoldStart);
+  });
   it("counts the minutes until the next UTC entry window", () => {
     const now = Date.UTC(2026, 0, 1, 11, 30);
     expect(minutesUntilBuy(12, now)).toBe(30);
+  });
+  it("keeps a missing quote timestamp unknown instead of treating it as stale", () => {
+    expect(
+      liveQuote({ quote: { low: null, lowTime: null } }, null, Date.UTC(2026, 0, 1)),
+    ).toMatchObject({
+      quoteAgeMinutes: null,
+      quoteFresh: false,
+      priceAligned: false,
+      priceStatus: "NO LIVE BUY QUOTE",
+    });
   });
   it("displays UTC pattern windows in the browser's European timezone", () => {
     expect(windowLabel(12, 6, Date.UTC(2026, 0, 1), "Europe/Ljubljana")).toBe("13:00–19:00 CET");

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { FlipstoneShell } from "@/components/flipstone/FlipstoneShell";
 import { getArbitrageUniverse, getArbitrageHistories } from "@/lib/arbitrage/sources";
 import {
@@ -11,11 +12,32 @@ import {
   opportunityQualityScore,
   percentileRank,
   TOP_N,
+  walkForwardCycles,
   type ArbitragePattern,
   type GloopPoint,
   type WikiCandle,
 } from "@/lib/arbitrage/pattern";
 import { countdown, gp, hours, pct, qty, quoteTime, windowLabel } from "@/lib/arbitrage/format";
+import { getOsrsGameUpdates } from "@/lib/osrs-news.functions";
+import type { OsrsGameUpdate } from "@/lib/osrs-news";
+import {
+  addPaperFill,
+  createPaperTrade,
+  DEFAULT_TRADING_PROFILE,
+  isStrategyHoldAllowed,
+  parsePaperTrades,
+  parseTradingProfile,
+  paperTradeTotals,
+  sizePosition,
+  simulatePortfolioBacktest,
+  TRADING_PROFILE_KEY,
+  PAPER_JOURNAL_KEY,
+  updatePaperOffer,
+  type PaperFill,
+  type PaperTrade,
+  type StrategyCycle,
+  type TradingProfile,
+} from "@/lib/arbitrage/strategy";
 
 type HistoryResult =
   | {
@@ -27,7 +49,12 @@ type HistoryResult =
   | { id: number; error: true };
 type Row = {
   item: { id: number; name: string; members?: boolean; limit?: number | null };
-  quote: { high: number | null; highTime: number; low: number | null; lowTime: number };
+  quote: {
+    high: number | null;
+    highTime: number | null;
+    low: number | null;
+    lowTime: number | null;
+  };
   volume1h: number;
   history?: { data: { timestamp: number; price: number }[]; timestep: number };
   quoteHistory?: { data: WikiCandle[]; timestep: number };
@@ -125,19 +152,23 @@ function PriceBoxes({
   );
 }
 
-function Chart({ row }: { row?: Row }) {
+function Chart({ row, updates = [] }: { row: Row | undefined; updates?: OsrsGameUpdate[] }) {
   const data = row?.history?.data ?? [];
   const sampled = data.filter((_, i) => i % Math.max(1, Math.ceil(data.length / 48)) === 0);
   if (data.length && sampled[sampled.length - 1]?.timestamp !== data[data.length - 1]?.timestamp)
     sampled.push(data[data.length - 1]!);
   const prices = sampled.map((p) => p.price).filter((p) => p > 0);
+  const firstTimestamp = sampled[0]?.timestamp ?? 0;
+  const lastTimestamp = sampled[sampled.length - 1]?.timestamp ?? 0;
+  const xForTimestamp = (timestamp: number) =>
+    18 + ((timestamp - firstTimestamp) / (lastTimestamp - firstTimestamp || 1)) * 554;
   const min = prices.length ? Math.min(...prices) : 0,
     max = prices.length ? Math.max(...prices) : 1,
     n = sampled.length;
   let d = "";
   for (let i = 0; i < n; i++) {
     const p = sampled[i]!;
-    const x = 18 + i * (554 / Math.max(1, n - 1));
+    const x = xForTimestamp(p.timestamp);
     const y = 95 - ((p.price - min) / (max - min || 1)) * 74;
     d += `${i ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)} `;
   }
@@ -162,13 +193,32 @@ function Chart({ row }: { row?: Row }) {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          {sampled.map((p, i) => {
-            const x = 18 + i * (554 / Math.max(1, n - 1)),
+          {sampled.map((p) => {
+            const x = xForTimestamp(p.timestamp),
               y = 95 - ((p.price - min) / (max - min || 1)) * 74;
             return (
               <circle key={p.timestamp} cx={x} cy={y} r="3" fill="#16855D">
                 <title>{gp(p.price)}</title>
               </circle>
+            );
+          })}
+          {updates.map((update) => {
+            const timestamp = Date.parse(`${update.date}T00:00:00Z`) / 1000;
+            if (
+              !Number.isFinite(timestamp) ||
+              timestamp < firstTimestamp ||
+              timestamp > lastTimestamp ||
+              lastTimestamp === firstTimestamp
+            )
+              return null;
+            const x = xForTimestamp(timestamp);
+            return (
+              <g key={update.url}>
+                <line x1={x} x2={x} y1="14" y2="96" stroke="#B58A36" strokeDasharray="3 3" />
+                <circle cx={x} cy="14" r="3" fill="#B58A36">
+                  <title>{`${update.date}: ${update.title}`}</title>
+                </circle>
+              </g>
             );
           })}
           <text x="18" y="115" fill="#66756E" fontSize="9">
@@ -186,8 +236,180 @@ function Chart({ row }: { row?: Row }) {
         </div>
       )}
       <div className="live-legend">
-        Weird Gloop observed prices grouped into real 6h UTC windows; no sample prices are inserted.
+        Weird Gloop observed prices grouped into real 6h UTC windows; amber markers are official
+        game updates, not causal explanations.
       </div>
+      {updates.length > 0 && (
+        <div className="live-event-list">
+          {updates.slice(0, 4).map((update) => (
+            <a key={update.url} href={update.url} target="_blank" rel="noreferrer">
+              <time>{update.date}</time> · {update.title}
+            </a>
+          ))}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function PaperTradeCard({
+  trade,
+  onChange,
+  onRemove,
+}: {
+  trade: PaperTrade;
+  onChange: (trade: PaperTrade) => void;
+  onRemove: () => void;
+}) {
+  const [error, setError] = useState("");
+  const totals = paperTradeTotals(trade);
+  const submitFill = (event: FormEvent<HTMLFormElement>, side: PaperFill["side"]) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      onChange(
+        addPaperFill(trade, {
+          side,
+          price: Number(form.get("price")),
+          quantity: Number(form.get("quantity")),
+          at: Date.now(),
+        }),
+      );
+      setError("");
+      event.currentTarget.reset();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not record paper fill.");
+    }
+  };
+  const placeOffer = (event: FormEvent<HTMLFormElement>, side: PaperFill["side"]) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      onChange(
+        updatePaperOffer(
+          trade,
+          side,
+          Number(form.get("price")),
+          Number(form.get("quantity")),
+          Date.now(),
+        ),
+      );
+      setError("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not update paper offer.");
+    }
+  };
+  const age = (placedAt: number | null) =>
+    placedAt == null
+      ? "not placed"
+      : `${Math.max(0, Math.floor((Date.now() - placedAt) / 60_000))}m queue age`;
+
+  return (
+    <article className="live-paper-trade">
+      <div className="live-phead">
+        <span>{trade.itemName}</span>
+        <button className="live-button" type="button" onClick={onRemove}>
+          Remove
+        </button>
+      </div>
+      <div className="live-meta">
+        Signal captured {quoteTime(trade.capturedAt / 1000, "Europe/Ljubljana")} · {trade.mode} ·{" "}
+        {pct(trade.signal.netRoi)} estimated net ROI · observed history is not a fill guarantee
+      </div>
+      <div className="live-paper-grid">
+        {(["buy", "sell"] as const).map((side) => {
+          const offer = side === "buy" ? trade.buyOffer : trade.sellOffer;
+          const filled = totals[side === "buy" ? "buyQuantity" : "sellQuantity"];
+          return (
+            <div className="live-paper-side" key={side}>
+              <strong>{side === "buy" ? "Buy offer" : "Sell offer"}</strong>
+              <div>
+                {gp(offer.price)} · {qty(offer.quantity)} planned · {filled} filled
+              </div>
+              <small>{age(offer.placedAt)}</small>
+              <form
+                key={`offer-${side}-${offer.price}-${offer.quantity}-${offer.placedAt ?? "none"}`}
+                onSubmit={(event) => placeOffer(event, side)}
+              >
+                <input
+                  aria-label={`${trade.itemName} ${side} offer price`}
+                  name="price"
+                  type="number"
+                  min="1"
+                  step="1"
+                  defaultValue={offer.price}
+                  required
+                />
+                <input
+                  aria-label={`${trade.itemName} ${side} offer quantity`}
+                  name="quantity"
+                  type="number"
+                  min={filled || 1}
+                  max={side === "sell" ? totals.buyQuantity : undefined}
+                  step="1"
+                  defaultValue={offer.quantity}
+                  required
+                />
+                <button
+                  className="live-button"
+                  type="submit"
+                  disabled={side === "sell" && totals.buyQuantity === 0}
+                >
+                  Place / replace
+                </button>
+              </form>
+              <form
+                key={`fill-${side}-${offer.price}`}
+                onSubmit={(event) => submitFill(event, side)}
+              >
+                <input
+                  aria-label={`${trade.itemName} ${side} fill price`}
+                  name="price"
+                  type="number"
+                  min="1"
+                  step="1"
+                  defaultValue={offer.price}
+                  required
+                />
+                <input
+                  aria-label={`${trade.itemName} ${side} fill quantity`}
+                  name="quantity"
+                  type="number"
+                  min="1"
+                  max={
+                    side === "sell"
+                      ? Math.max(0, totals.buyQuantity - totals.sellQuantity)
+                      : undefined
+                  }
+                  step="1"
+                  defaultValue="1"
+                  required
+                />
+                <button
+                  className="live-button"
+                  type="submit"
+                  disabled={side === "sell" && totals.buyQuantity === totals.sellQuantity}
+                >
+                  Record manual fill
+                </button>
+              </form>
+            </div>
+          );
+        })}
+      </div>
+      <div className="live-meta">
+        Recorded net: {totals.realizedNetGp == null ? "unknown" : `${gp(totals.realizedNetGp)} gp`}{" "}
+        · open quantity {totals.openQuantity} · buy-limit reset{" "}
+        {totals.buyLimitResetAt == null
+          ? "unknown until first buy fill"
+          : quoteTime(totals.buyLimitResetAt / 1000, "Europe/Ljubljana")}
+      </div>
+      {trade.fills.length > 0 && (
+        <div className="live-meta">
+          {trade.fills.length} manually recorded fill(s); each sell fill deducts estimated GE tax.
+        </div>
+      )}
+      {error && <p className="live-error">{error}</p>}
     </article>
   );
 }
@@ -199,7 +421,7 @@ function TimeArbitrageView() {
     netLimit: 0,
     roi: "0",
     volume: 1000,
-    sort: "quality",
+    sort: "strategy",
   });
   const [status, setStatus] = useState<"loading" | "history" | "ready" | "error">("loading");
   const [progress, setProgress] = useState(
@@ -215,6 +437,20 @@ function TimeArbitrageView() {
     [refreshKey, setRefreshKey] = useState(0);
   const [maxItems, setMaxItems] = useState(TOP_N);
   const [timeZone, setTimeZone] = useState("UTC");
+  const [profile, setProfile] = useState<TradingProfile>(DEFAULT_TRADING_PROFILE);
+  const [profileReady, setProfileReady] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [paperTrades, setPaperTrades] = useState<PaperTrade[]>([]);
+  const [paperReady, setPaperReady] = useState(false);
+  const [paperError, setPaperError] = useState("");
+  const [backtest, setBacktest] = useState<ReturnType<typeof simulatePortfolioBacktest>>(null);
+  const [backtestInfo, setBacktestInfo] = useState("");
+  const [backtestRunning, setBacktestRunning] = useState(false);
+  const gameNews = useQuery({
+    queryKey: ["official-osrs-game-updates"],
+    queryFn: () => getOsrsGameUpdates(),
+    staleTime: 15 * 60 * 1000,
+  });
   const [alertsOn, setAlertsOn] = useState(false),
     [alertStatus, setAlertStatus] = useState("Alerts off");
   const alerted = useRef(new Set<string>());
@@ -225,6 +461,62 @@ function TimeArbitrageView() {
     const id = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    try {
+      const savedProfile = parseTradingProfile(localStorage.getItem(TRADING_PROFILE_KEY));
+      const savedTrades = parsePaperTrades(localStorage.getItem(PAPER_JOURNAL_KEY));
+      if (savedProfile == null)
+        setProfileError("Saved trading profile is invalid; update the fields to replace it.");
+      else setProfile(savedProfile);
+      if (savedTrades == null)
+        setPaperError(
+          "Saved paper journal is invalid; remove invalid local data before continuing.",
+        );
+      else setPaperTrades(savedTrades);
+    } catch (error) {
+      setProfileError(
+        error instanceof Error
+          ? `Browser storage unavailable: ${error.message}`
+          : "Browser storage unavailable.",
+      );
+      setPaperError("Browser storage unavailable; paper entries cannot be saved.");
+    } finally {
+      setProfileReady(true);
+      setPaperReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!profileReady || profileError) return;
+    try {
+      const parsed = parseTradingProfile(JSON.stringify(profile));
+      if (parsed == null) {
+        setProfileError("Trading profile values must stay within the displayed bounds.");
+        return;
+      }
+      localStorage.setItem(TRADING_PROFILE_KEY, JSON.stringify(parsed));
+    } catch (error) {
+      setProfileError(
+        error instanceof Error
+          ? `Could not save profile: ${error.message}`
+          : "Could not save profile.",
+      );
+    }
+  }, [profile, profileReady, profileError]);
+
+  useEffect(() => {
+    if (!paperReady || paperError) return;
+    try {
+      localStorage.setItem(PAPER_JOURNAL_KEY, JSON.stringify(paperTrades));
+    } catch (error) {
+      setPaperError(
+        error instanceof Error
+          ? `Could not save paper journal: ${error.message}`
+          : "Could not save paper journal.",
+      );
+    }
+  }, [paperTrades, paperReady, paperError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -386,17 +678,17 @@ function TimeArbitrageView() {
         ma = a.qualityScore ?? qualityByItem.get(a.item.id) ?? null;
         mb = b.qualityScore ?? qualityByItem.get(b.item.id) ?? null;
       } else if (filters.sort === "soonest") {
-        ma = a.minutes;
-        mb = b.minutes;
+        ma = a.minutes ?? null;
+        mb = b.minutes ?? null;
       } else if (filters.sort === "balanced") {
-        ma = a.balancedScore;
-        mb = b.balancedScore;
+        ma = a.balancedScore ?? null;
+        mb = b.balancedScore ?? null;
       } else if (filters.sort === "profit") {
         ma = pa?.netProfitGp ?? null;
         mb = pb?.netProfitGp ?? null;
       } else if (filters.sort === "netLimit") {
-        ma = a.pattern.netProfitLimitGp;
-        mb = b.pattern.netProfitLimitGp;
+        ma = a.pattern.netProfitLimitGp ?? null;
+        mb = b.pattern.netProfitLimitGp ?? null;
       } else if (filters.sort === "netroi") {
         ma = pa?.netRoi ?? null;
         mb = pb?.netRoi ?? null;
@@ -412,6 +704,27 @@ function TimeArbitrageView() {
       } else if (filters.sort === "volume") {
         ma = a.volume24;
         mb = b.volume24;
+      } else if (filters.sort === "strategy") {
+        const strategyScore = (row: SortableRow) => {
+          const pattern = row.pattern.pattern;
+          if (!pattern) return null;
+          const plan = sizePosition(
+            profile,
+            pattern.buyGp,
+            row.pattern.buyLimit ?? null,
+            pattern.netProfitGp,
+            pattern.holdHours,
+            row.volume24,
+          );
+          if (profile.bankrollGp <= 0)
+            return row.qualityScore ?? qualityByItem.get(row.item.id) ?? null;
+          if (!plan) return null;
+          if (profile.mode === "quick") return plan.modeledNetGpPerSlotHour;
+          if (profile.mode === "swing") return pattern.netRoi / pattern.holdHours;
+          return plan.modeledNetGp;
+        };
+        ma = strategyScore(a);
+        mb = strategyScore(b);
       }
       if (ma == null && mb == null) return b.volume1h - a.volume1h;
       if (ma == null) return 1;
@@ -422,13 +735,16 @@ function TimeArbitrageView() {
       if (profit) return profit;
       return b.volume1h - a.volume1h;
     },
-    [filters.sort, qualityByItem],
+    [filters.sort, profile, qualityByItem],
   );
   const sortedVisible = useMemo(() => [...visible].sort(sortMetric), [visible, sortMetric]);
-  const sortedMatches = useMemo(
-    () => [...rankedMatches].sort(sortMetric),
-    [rankedMatches, sortMetric],
-  );
+  const sortedMatches = useMemo(() => {
+    const withinMode = rankedMatches.filter((match) => {
+      const hold = match.pattern.pattern!.holdHours;
+      return isStrategyHoldAllowed(profile.mode, profile.maxHoldHours, hold);
+    });
+    return [...withinMode].sort(sortMetric);
+  }, [rankedMatches, profile, sortMetric]);
   const featured = sortedMatches[0],
     chartRow = featured ?? sortedVisible.find((r) => r.history);
   const entryWatch = sortedMatches
@@ -486,8 +802,113 @@ function TimeArbitrageView() {
   };
 
   const featurePattern = featured?.pattern.pattern ?? null;
-  const liveFeatured =
-    featurePattern && featured ? liveQuote(featured, featurePattern, nowMs) : null;
+  const gameUpdates = gameNews.data?.updates ?? [];
+  const paperTotals = paperTrades.map(paperTradeTotals);
+  const paperRealized = paperTotals.reduce((sum, totals) => sum + (totals.realizedNetGp ?? 0), 0);
+
+  const setProfileField = <K extends keyof TradingProfile>(field: K, value: TradingProfile[K]) => {
+    setProfileError("");
+    setProfile((current) => ({ ...current, [field]: value }));
+  };
+
+  const addPaperSignal = (match: RankedMatch) => {
+    const pattern = match.pattern.pattern!;
+    const trade = createPaperTrade({
+      itemId: match.item.id,
+      itemName: match.item.name,
+      mode: profile.mode,
+      signal: {
+        buyGp: pattern.buyGp,
+        sellGp: pattern.sellGp,
+        netGp: pattern.netProfitGp,
+        netRoi: pattern.netRoi,
+        holdHours: pattern.holdHours,
+        confidence: pattern.confidenceScore,
+        buyLimit: match.pattern.buyLimit ?? null,
+      },
+    });
+    setPaperTrades((current) => [trade, ...current]);
+  };
+
+  const updatePaperTrade = (trade: PaperTrade) =>
+    setPaperTrades((current) => current.map((entry) => (entry.id === trade.id ? trade : entry)));
+
+  const runPortfolioReplay = async () => {
+    if (profile.bankrollGp <= 0) {
+      setBacktestInfo("Set a bankroll above 0 gp to run a portfolio replay.");
+      return;
+    }
+    setBacktestRunning(true);
+    setBacktest(null);
+    setBacktestInfo("Fitting patterns only on pre-fold Weird Gloop history…");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    try {
+      const cycles: StrategyCycle[] = [];
+      const sample = sortedMatches.slice(0, 40);
+      for (const match of sample) {
+        const history = match.history;
+        const quoteHistory = match.quoteHistory;
+        const buyLimit = match.pattern.buyLimit;
+        if (!history || !quoteHistory || buyLimit == null) continue;
+        const historical = walkForwardCycles(history, quoteHistory).filter((cycle) =>
+          isStrategyHoldAllowed(
+            profile.mode,
+            profile.maxHoldHours,
+            (cycle.sellAt - cycle.buyAt) / 3_600_000,
+          ),
+        );
+        for (const cycle of historical) {
+          cycles.push({
+            ...cycle,
+            itemId: match.item.id,
+            itemName: match.item.name,
+            buyLimit,
+          });
+        }
+      }
+      const result = simulatePortfolioBacktest(cycles, profile);
+      setBacktest(result);
+      setBacktestInfo(
+        result
+          ? `Replayed ${cycles.length.toLocaleString("en-US")} walk-forward observations from the top ${sample.length} current matches.`
+          : "No usable, volume-backed walk-forward cycles were available for the selected matches.",
+      );
+    } catch (error) {
+      setBacktestInfo(
+        error instanceof Error ? `Replay failed: ${error.message}` : "Replay failed unexpectedly.",
+      );
+    } finally {
+      setBacktestRunning(false);
+    }
+  };
+
+  const resetPaperStorage = () => {
+    try {
+      localStorage.removeItem(PAPER_JOURNAL_KEY);
+      setPaperTrades([]);
+      setPaperError("");
+    } catch (error) {
+      setPaperError(
+        error instanceof Error
+          ? `Could not reset journal: ${error.message}`
+          : "Could not reset journal.",
+      );
+    }
+  };
+
+  const resetProfileStorage = () => {
+    try {
+      localStorage.removeItem(TRADING_PROFILE_KEY);
+      setProfile(DEFAULT_TRADING_PROFILE);
+      setProfileError("");
+    } catch (error) {
+      setProfileError(
+        error instanceof Error
+          ? `Could not reset profile: ${error.message}`
+          : "Could not reset profile.",
+      );
+    }
+  };
 
   return (
     <div className="live">
@@ -579,6 +1000,7 @@ function TimeArbitrageView() {
             onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
           >
             <option value="quality">Best-supported opportunity</option>
+            <option value="strategy">Budget-aware strategy score</option>
             <option value="soonest">Soonest buy window</option>
             <option value="balanced">Balanced: window + ROI + profit/limit</option>
             <option value="profit">Highest net GP / item</option>
@@ -612,6 +1034,7 @@ function TimeArbitrageView() {
             {candidates.length
               ? `Top ${candidates.length} by actual last-hour volume · ${mapped.toLocaleString("en-US")} mapped items · 90-day Weird Gloop patterns + 6h Wiki buy/sell validation`
               : "Fetching real price data…"}
+            {` · ${profile.mode} mode · max ${profile.maxHoldHours}h`}
             {filters.sort === "balanced"
               ? " · Equal percentile weight: soonest window, net ROI, net GP / limit"
               : ""}
@@ -631,6 +1054,108 @@ function TimeArbitrageView() {
           </div>
         </div>
       </div>
+      <section className="live-card live-strategy">
+        <div className="live-title">
+          <div>
+            <h3>Trading envelope and strategy mode</h3>
+            <p>
+              Budget estimates are local to this browser. Size is capped by bankroll, position
+              budget, GE limit, and observed volume share; no fill is assumed.
+            </p>
+          </div>
+          <span className="live-kicker">Browser-only settings</span>
+        </div>
+        <div className="live-strategy-fields">
+          <label className="live-field">
+            Bankroll (gp)
+            <input
+              className="live-control"
+              type="number"
+              min="0"
+              step="1"
+              value={profile.bankrollGp}
+              onChange={(event) => setProfileField("bankrollGp", Number(event.target.value))}
+            />
+          </label>
+          <label className="live-field">
+            Maximum position (% bankroll)
+            <input
+              className="live-control"
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              value={profile.maxPositionPct}
+              onChange={(event) => setProfileField("maxPositionPct", Number(event.target.value))}
+            />
+          </label>
+          <label className="live-field">
+            Concurrent GE slots
+            <input
+              className="live-control"
+              type="number"
+              min="1"
+              max="8"
+              step="1"
+              value={profile.slots}
+              onChange={(event) => setProfileField("slots", Number(event.target.value))}
+            />
+          </label>
+          <label className="live-field">
+            Maximum hold (hours)
+            <input
+              className="live-control"
+              type="number"
+              min="1"
+              max="72"
+              step="1"
+              value={profile.maxHoldHours}
+              onChange={(event) => setProfileField("maxHoldHours", Number(event.target.value))}
+            />
+          </label>
+          <label className="live-field">
+            Observed-volume cap (%)
+            <input
+              className="live-control"
+              type="number"
+              min="0.1"
+              max="100"
+              step="0.1"
+              value={profile.volumeSharePct}
+              onChange={(event) => setProfileField("volumeSharePct", Number(event.target.value))}
+            />
+          </label>
+          <label className="live-field">
+            Strategy mode
+            <select
+              className="live-control"
+              value={profile.mode}
+              onChange={(event) =>
+                setProfileField("mode", event.target.value as TradingProfile["mode"])
+              }
+            >
+              <option value="quick">Quick · up to 12h</option>
+              <option value="limit">Limit cycle · 12–24h</option>
+              <option value="swing">Swing · over 24h</option>
+            </select>
+          </label>
+        </div>
+        <div className="live-actions">
+          <button className="live-button" type="button" onClick={resetProfileStorage}>
+            Reset saved envelope
+          </button>
+          <span className="live-meta">
+            Strategy sort ranks affordable net GP per slot-hour (quick), modeled net per position
+            (limit cycle), or net ROI per hold-hour (swing); zero bankroll falls back to evidence
+            quality.
+          </span>
+        </div>
+        {profileError && (
+          <p role="alert" className="live-error">
+            {profileError}
+          </p>
+        )}
+      </section>
       {status === "error" && (
         <div className="live-error">
           <strong>Real market data could not be loaded.</strong> {errorText} No placeholder values
@@ -680,6 +1205,126 @@ function TimeArbitrageView() {
             {rows.length} / {candidates.length}
           </div>
           <div className="live-hint">Top actual-volume markets</div>
+        </div>
+      </section>
+      <section className="live-card live-backtest">
+        <div className="live-title">
+          <div>
+            <h3>Walk-forward portfolio replay</h3>
+            <p>
+              Each 7-day test fold uses only earlier Gloop data to select its entry/hold pattern.
+              Capital, position %, slots, GE limits, observed candle volumes, and per-item GE tax
+              constrain replayed trades.
+            </p>
+          </div>
+          <button
+            className="live-button"
+            type="button"
+            disabled={status !== "ready" || backtestRunning}
+            onClick={() => void runPortfolioReplay()}
+          >
+            {backtestRunning ? "Replaying…" : "Run replay on top 40 matches"}
+          </button>
+        </div>
+        {backtestInfo && (
+          <p className="live-meta" role="status">
+            {backtestInfo}
+          </p>
+        )}
+        {backtest && (
+          <div className="live-stats">
+            <div className="live-stat">
+              <div className="live-label">Replay net</div>
+              <div className="live-value">{gp(backtest.netGp)}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Return on bankroll</div>
+              <div className="live-value">{pct(backtest.netRoi)}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Accepted trades / win rate</div>
+              <div className="live-value">
+                {backtest.trades} · {pct(backtest.winPct)}
+              </div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Realized max drawdown</div>
+              <div className="live-value">{gp(backtest.realizedMaxDrawdownGp)}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Net GP / slot-hour</div>
+              <div className="live-value">
+                {backtest.netGpPerSlotHour == null ? "—" : gp(backtest.netGpPerSlotHour)}
+              </div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Slot-hours used</div>
+              <div className="live-value">{backtest.slotHours.toFixed(1)}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Skipped: no free slot</div>
+              <div className="live-value">{backtest.skippedNoSlot}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Skipped: same item already open</div>
+              <div className="live-value">{backtest.skippedDuplicateItem}</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Skipped: budget / volume</div>
+              <div className="live-value">
+                {backtest.skippedBudget} / {backtest.skippedVolume}
+              </div>
+            </div>
+          </div>
+        )}
+        <p className="live-meta">
+          Historical candle volume is only a conservative capacity proxy, not market depth or
+          guaranteed fills. Replay omits spread/slippage and is not a forecast; skipped same-item
+          overlaps and positions outside the selected top 40 are not traded.
+        </p>
+      </section>
+      <section className="live-card live-paper-journal">
+        <div className="live-title">
+          <div>
+            <h3>Paper-trading journal</h3>
+            <p>
+              Manual offers and fills stay in this browser; nothing is sent to the game or an
+              exchange.
+            </p>
+          </div>
+          <div className="live-kicker">
+            {paperTrades.length} tracked · {gp(paperRealized)} realized net
+          </div>
+        </div>
+        {paperError && (
+          <p role="alert" className="live-error">
+            {paperError}
+          </p>
+        )}
+        <div className="live-actions">
+          <button className="live-button" type="button" onClick={resetPaperStorage}>
+            Clear local journal
+          </button>
+        </div>
+        <div className="live-paper-list">
+          {paperTrades.map((trade) => (
+            <PaperTradeCard
+              key={trade.id}
+              trade={trade}
+              onChange={updatePaperTrade}
+              onRemove={() =>
+                setPaperTrades((current) => current.filter((entry) => entry.id !== trade.id))
+              }
+            />
+          ))}
+          {paperTrades.length === 0 && (
+            <div className="live-empty">
+              <strong>No paper trades yet.</strong>
+              <p>
+                Save a signal below, then enter offers and manually record observed partial fills.
+              </p>
+            </div>
+          )}
         </div>
       </section>
       <section className="live-feature">
@@ -743,8 +1388,17 @@ function TimeArbitrageView() {
                   {Math.round((featurePattern?.repeat ?? 0) * 100)}% net-positive ·{" "}
                   {featurePattern?.wins}/{featurePattern?.count}
                 </span>
-                <span className="live-pill">{hours(featurePattern?.holdHours)} pattern window</span>
+                <span className="live-pill">
+                  {hours(featurePattern?.holdHours ?? null)} pattern window
+                </span>
               </div>
+              <button
+                className="live-button"
+                type="button"
+                onClick={() => addPaperSignal(featured)}
+              >
+                Save signal to paper journal
+              </button>
               <p className="live-copy">
                 Latest low-side buy reference {gp(featured.quote.low)} · high-side sell reference{" "}
                 {gp(featured.quote.high)}. A quote is only treated as current for 30 minutes.
@@ -773,7 +1427,13 @@ function TimeArbitrageView() {
             <span className="live-pill">Local times · {timeZone}</span>
           </div>
         </article>
-        <Chart row={chartRow} />
+        <Chart row={chartRow} updates={gameUpdates} />
+        {gameNews.isError && (
+          <div className="live-meta" role="status">
+            Official update annotations are unavailable; price-series calculations remain
+            independent of game-news data.
+          </div>
+        )}
       </section>
       <section>
         <div className="live-title">
@@ -782,11 +1442,15 @@ function TimeArbitrageView() {
             <p>
               {filters.sort === "quality"
                 ? "Quality score: in-band live quote (35%), confidence floor (25%), net ROI and GP / limit (30%), historical activity and sample size (10%); heuristic, not forecast"
-                : filters.sort === "soonest"
-                  ? "Sorted by next local buy window"
-                  : filters.sort === "balanced"
-                    ? "Equal-weight score: next window + net ROI + net GP / limit"
-                    : "Sorted by selected net-market metric"}{" "}
+                : filters.sort === "strategy"
+                  ? profile.bankrollGp > 0
+                    ? `Budget-aware ${profile.mode} ranking; position size uses bankroll, GE limit, and ${profile.volumeSharePct}% of observed 24h volume`
+                    : `Enter a bankroll to rank by affordable ${profile.mode} returns; current order follows evidence quality`
+                  : filters.sort === "soonest"
+                    ? "Sorted by next local buy window"
+                    : filters.sort === "balanced"
+                      ? "Equal-weight score: next window + net ROI + net GP / limit"
+                      : "Sorted by selected net-market metric"}{" "}
               · green = buy · amber = sell · net ROI after estimated tax.
             </p>
           </div>
@@ -823,6 +1487,9 @@ function TimeArbitrageView() {
                       : `${ratio.toFixed(1)}× one limit in 24h`}{" "}
                     · {p.count} holdout cycles · {hours(p.holdHours)} window
                   </div>
+                  <button className="live-button" type="button" onClick={() => addPaperSignal(m)}>
+                    Paper-trade this signal
+                  </button>
                 </article>
               );
             })}
@@ -864,6 +1531,7 @@ function TimeArbitrageView() {
                   "Net GP / item",
                   "GE limit / 4h",
                   "Net GP / limit",
+                  "Affordable size / modeled net",
                   "24h volume / one limit",
                   "Net ROI",
                   "Gross ROI",
@@ -880,6 +1548,17 @@ function TimeArbitrageView() {
                 const live = liveQuote(row, p, nowMs);
                 const mins = minutesUntilBuy(p?.entryHour ?? null, nowMs);
                 const ratio = row.pattern.volumeLimitRatio;
+                const plan =
+                  p == null
+                    ? null
+                    : sizePosition(
+                        profile,
+                        p.buyGp,
+                        row.pattern.buyLimit ?? null,
+                        p.netProfitGp,
+                        p.holdHours,
+                        row.volume24,
+                      );
                 return (
                   <tr key={row.item.id}>
                     <td>
@@ -926,6 +1605,14 @@ function TimeArbitrageView() {
                     <td>{qty(row.pattern.buyLimit)}</td>
                     <td>{gp(row.pattern.netProfitLimitGp)}</td>
                     <td>
+                      {plan == null
+                        ? "Unknown"
+                        : `${qty(plan.quantity)} · ${gp(plan.modeledNetGp)}`}
+                      <span className="live-table-small">
+                        {plan == null ? "Enter sufficient bankroll" : `${gp(plan.costGp)} capital`}
+                      </span>
+                    </td>
+                    <td>
                       {ratio == null ? "—" : `${ratio.toFixed(1)}×`}
                       <span className="live-table-small">
                         {Math.round(row.volume24).toLocaleString("en-US")} traded
@@ -953,7 +1640,7 @@ function TimeArbitrageView() {
               })}
               {!sortedVisible.length && (
                 <tr>
-                  <td colSpan={12}>
+                  <td colSpan={13}>
                     {status === "ready"
                       ? "No scanned markets match these filters."
                       : "Real market rows will appear when the source responds."}
@@ -971,7 +1658,7 @@ function TimeArbitrageView() {
           into UTC 6h windows; the first 70% selects a recurring entry window and a 6–72h pattern
           horizon. The later period is tested against the overlapping OSRS Wiki 30-day 6h history.
           Historical confidence is the 95% Wilson lower bound of net-positive holdout trades; risk
-          is 100 minus that score. The default quality score weights an in-band current quote at
+          is 100 minus that score. The optional quality score weights an in-band current quote at
           35%, confidence at 25%, net ROI and net GP/limit at 15% each, and historical activity and
           sample size at 5% each. Percentile components compare the current matches, so this
           relative ranking can change with filters and is not a profit forecast.
