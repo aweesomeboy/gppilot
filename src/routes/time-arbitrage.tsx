@@ -79,6 +79,7 @@ type Filters = {
   volume: string;
   sort: string;
 };
+type NumericProfileField = Exclude<keyof TradingProfile, "mode">;
 
 export const Route = createFileRoute("/time-arbitrage")({
   head: () => ({
@@ -403,6 +404,9 @@ function TimeArbitrageView() {
   const [maxItems, setMaxItems] = useState(TOP_N);
   const [timeZone, setTimeZone] = useState("UTC");
   const [profile, setProfile] = useState<TradingProfile>(DEFAULT_TRADING_PROFILE);
+  const [profileDraft, setProfileDraft] = useState<Partial<Record<NumericProfileField, string>>>(
+    {},
+  );
   const [profileReady, setProfileReady] = useState(false);
   const [profileError, setProfileError] = useState("");
   const gameNews = useQuery({
@@ -426,7 +430,10 @@ function TimeArbitrageView() {
       const savedProfile = parseTradingProfile(localStorage.getItem(TRADING_PROFILE_KEY));
       if (savedProfile == null)
         setProfileError("Saved trading profile is invalid; update the fields to replace it.");
-      else setProfile(savedProfile);
+      else {
+        setProfile(savedProfile);
+        setProfileDraft({});
+      }
     } catch (error) {
       setProfileError(
         error instanceof Error
@@ -754,10 +761,39 @@ function TimeArbitrageView() {
     setProfile((current) => ({ ...current, [field]: value }));
   };
 
+  const updateNumericProfileField = (field: NumericProfileField, raw: string) => {
+    setProfileDraft((current) => ({ ...current, [field]: raw }));
+    if (raw.trim() === "") return;
+    const parsed = parseTradingProfile(JSON.stringify({ ...profile, [field]: Number(raw) }));
+    if (parsed) {
+      setProfile(parsed);
+      setProfileError("");
+    }
+  };
+
+  const commitNumericProfileField = (field: NumericProfileField) => {
+    const raw = profileDraft[field];
+    if (raw == null) return;
+    const parsed = parseTradingProfile(JSON.stringify({ ...profile, [field]: Number(raw) }));
+    if (!parsed) {
+      setProfileDraft((current) => ({ ...current, [field]: String(profile[field]) }));
+      setProfileError("Trading profile values must stay within the displayed bounds.");
+      return;
+    }
+    setProfile(parsed);
+    setProfileDraft((current) => {
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    setProfileError("");
+  };
+
   const resetProfileStorage = () => {
     try {
       localStorage.removeItem(TRADING_PROFILE_KEY);
       setProfile(DEFAULT_TRADING_PROFILE);
+      setProfileDraft({});
       setProfileError("");
     } catch (error) {
       setProfileError(
@@ -951,8 +987,9 @@ function TimeArbitrageView() {
               type="number"
               min="0"
               step="1"
-              value={profile.bankrollGp}
-              onChange={(event) => setProfileField("bankrollGp", Number(event.target.value))}
+              value={profileDraft.bankrollGp ?? profile.bankrollGp}
+              onChange={(event) => updateNumericProfileField("bankrollGp", event.target.value)}
+              onBlur={() => commitNumericProfileField("bankrollGp")}
             />
           </label>
           <label className="live-field">
@@ -963,8 +1000,9 @@ function TimeArbitrageView() {
               min="1"
               max="100"
               step="1"
-              value={profile.maxPositionPct}
-              onChange={(event) => setProfileField("maxPositionPct", Number(event.target.value))}
+              value={profileDraft.maxPositionPct ?? profile.maxPositionPct}
+              onChange={(event) => updateNumericProfileField("maxPositionPct", event.target.value)}
+              onBlur={() => commitNumericProfileField("maxPositionPct")}
             />
           </label>
           <label className="live-field">
@@ -975,8 +1013,9 @@ function TimeArbitrageView() {
               min="1"
               max="8"
               step="1"
-              value={profile.slots}
-              onChange={(event) => setProfileField("slots", Number(event.target.value))}
+              value={profileDraft.slots ?? profile.slots}
+              onChange={(event) => updateNumericProfileField("slots", event.target.value)}
+              onBlur={() => commitNumericProfileField("slots")}
             />
           </label>
           <label className="live-field">
@@ -987,8 +1026,9 @@ function TimeArbitrageView() {
               min="1"
               max="72"
               step="1"
-              value={profile.maxHoldHours}
-              onChange={(event) => setProfileField("maxHoldHours", Number(event.target.value))}
+              value={profileDraft.maxHoldHours ?? profile.maxHoldHours}
+              onChange={(event) => updateNumericProfileField("maxHoldHours", event.target.value)}
+              onBlur={() => commitNumericProfileField("maxHoldHours")}
             />
           </label>
           <label className="live-field">
@@ -999,8 +1039,9 @@ function TimeArbitrageView() {
               min="0.1"
               max="100"
               step="0.1"
-              value={profile.volumeSharePct}
-              onChange={(event) => setProfileField("volumeSharePct", Number(event.target.value))}
+              value={profileDraft.volumeSharePct ?? profile.volumeSharePct}
+              onChange={(event) => updateNumericProfileField("volumeSharePct", event.target.value)}
+              onBlur={() => commitNumericProfileField("volumeSharePct")}
             />
           </label>
           <label className="live-field">
