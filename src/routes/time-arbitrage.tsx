@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlipstoneShell } from "@/components/flipstone/FlipstoneShell";
 import { getArbitrageUniverse, getArbitrageHistories } from "@/lib/arbitrage/sources";
 import {
@@ -8,6 +8,7 @@ import {
   liveQuote,
   median,
   minutesUntilBuy,
+  opportunityQualityScore,
   percentileRank,
   TOP_N,
   type ArbitragePattern,
@@ -31,6 +32,20 @@ type Row = {
   history?: { data: { timestamp: number; price: number }[]; timestep: number };
   quoteHistory?: { data: WikiCandle[]; timestep: number };
   volume24: number;
+};
+type ComputedRow = Row & {
+  pattern: ReturnType<typeof enrichPattern> & { pattern: ArbitragePattern | null };
+};
+type MatchRow = ComputedRow & {
+  live: ReturnType<typeof liveQuote>;
+  minutes: number | null;
+};
+type RankedMatch = MatchRow & { balancedScore: number; qualityScore: number };
+type SortableRow = ComputedRow & {
+  live?: ReturnType<typeof liveQuote>;
+  minutes?: number | null;
+  balancedScore?: number;
+  qualityScore?: number;
 };
 type Filters = {
   q: string;
@@ -184,7 +199,7 @@ function TimeArbitrageView() {
     netLimit: 0,
     roi: "0",
     volume: 1000,
-    sort: "soonest",
+    sort: "quality",
   });
   const [status, setStatus] = useState<"loading" | "history" | "ready" | "error">("loading");
   const [progress, setProgress] = useState(
@@ -274,7 +289,7 @@ function TimeArbitrageView() {
     };
   }, [refreshKey, maxItems]);
 
-  const computed = useMemo(
+  const computed = useMemo<ComputedRow[]>(
     () =>
       rows.map((row) => {
         const pattern =
@@ -296,7 +311,7 @@ function TimeArbitrageView() {
       }),
     [computed, filters],
   );
-  const matches = useMemo(
+  const matches = useMemo<MatchRow[]>(
     () =>
       visible
         .filter((row) => {
@@ -318,10 +333,10 @@ function TimeArbitrageView() {
             minutes: minutesUntilBuy(pattern.entryHour, nowMs),
           };
         }),
-    [visible, filters.roi, nowMs],
+    [visible, filters.roi, filters.netLimit, nowMs],
   );
 
-  const rankedMatches = useMemo(() => {
+  const rankedMatches = useMemo<RankedMatch[]>(() => {
     const nets = matches
       .map((m) => m.pattern.pattern?.netRoi ?? null)
       .filter((x): x is number => x != null);
@@ -329,8 +344,20 @@ function TimeArbitrageView() {
       .map((m) => m.pattern.netProfitLimitGp)
       .filter((x): x is number => x != null);
     const times = matches.map((m) => m.minutes).filter((x): x is number => x != null);
+    const activities = matches
+      .map((m) => m.pattern.volumeLimitRatio)
+      .filter((x): x is number => x != null);
+    const samples = matches.map((m) => m.pattern.pattern!.trainingCycles);
     return matches.map((m) => {
       const p = m.pattern.pattern!;
+      const qualityScore = opportunityQualityScore({
+        priceAligned: m.live.priceAligned,
+        confidenceScore: p.confidenceScore,
+        netRoiRank: percentileRank(p.netRoi, nets),
+        netLimitProfitRank: percentileRank(m.pattern.netProfitLimitGp ?? NaN, profits),
+        activityRank: percentileRank(m.pattern.volumeLimitRatio ?? NaN, activities),
+        sampleRank: percentileRank(p.trainingCycles, samples),
+      });
       let balancedScore = 0;
       if (matches.length) {
         balancedScore = Math.round(
@@ -341,59 +368,66 @@ function TimeArbitrageView() {
             100,
         );
       }
-      return { ...m, balancedScore };
+      return { ...m, balancedScore, qualityScore };
     });
   }, [matches]);
 
-  const sortMetric = (a: any, b: any) => {
-    const pa = a.pattern.pattern,
-      pb = b.pattern.pattern;
-    let ma: number | null = null,
-      mb: number | null = null;
-    if (filters.sort === "soonest") {
-      ma = a.minutes;
-      mb = b.minutes;
-    } else if (filters.sort === "balanced") {
-      ma = a.balancedScore;
-      mb = b.balancedScore;
-    } else if (filters.sort === "profit") {
-      ma = pa?.netProfitGp ?? null;
-      mb = pb?.netProfitGp ?? null;
-    } else if (filters.sort === "netLimit") {
-      ma = a.pattern.netProfitLimitGp;
-      mb = b.pattern.netProfitLimitGp;
-    } else if (filters.sort === "netroi") {
-      ma = pa?.netRoi ?? null;
-      mb = pb?.netRoi ?? null;
-    } else if (filters.sort === "confidence") {
-      ma = pa?.confidenceScore ?? null;
-      mb = pb?.confidenceScore ?? null;
-    } else if (filters.sort === "gross") {
-      ma = pa?.profitGp ?? null;
-      mb = pb?.profitGp ?? null;
-    } else if (filters.sort === "repeat") {
-      ma = pa?.repeat ?? null;
-      mb = pb?.repeat ?? null;
-    } else if (filters.sort === "volume") {
-      ma = a.volume24;
-      mb = b.volume24;
-    }
-    if (ma == null && mb == null) return b.volume1h - a.volume1h;
-    if (ma == null) return 1;
-    if (mb == null) return -1;
-    const diff = filters.sort === "soonest" ? ma - mb : mb - ma;
-    if (diff) return diff;
-    const profit = (pa?.netProfitGp ?? -Infinity) - (pb?.netProfitGp ?? -Infinity);
-    if (profit) return profit;
-    return b.volume1h - a.volume1h;
-  };
-  const sortedVisible = useMemo(
-    () => [...visible].sort(sortMetric),
-    [visible, filters.sort, rankedMatches],
+  const qualityByItem = useMemo(
+    () => new Map(rankedMatches.map((item) => [item.item.id, item.qualityScore])),
+    [rankedMatches],
   );
+  const sortMetric = useCallback(
+    (a: SortableRow, b: SortableRow) => {
+      const pa = a.pattern.pattern,
+        pb = b.pattern.pattern;
+      let ma: number | null = null,
+        mb: number | null = null;
+      if (filters.sort === "quality") {
+        ma = a.qualityScore ?? qualityByItem.get(a.item.id) ?? null;
+        mb = b.qualityScore ?? qualityByItem.get(b.item.id) ?? null;
+      } else if (filters.sort === "soonest") {
+        ma = a.minutes;
+        mb = b.minutes;
+      } else if (filters.sort === "balanced") {
+        ma = a.balancedScore;
+        mb = b.balancedScore;
+      } else if (filters.sort === "profit") {
+        ma = pa?.netProfitGp ?? null;
+        mb = pb?.netProfitGp ?? null;
+      } else if (filters.sort === "netLimit") {
+        ma = a.pattern.netProfitLimitGp;
+        mb = b.pattern.netProfitLimitGp;
+      } else if (filters.sort === "netroi") {
+        ma = pa?.netRoi ?? null;
+        mb = pb?.netRoi ?? null;
+      } else if (filters.sort === "confidence") {
+        ma = pa?.confidenceScore ?? null;
+        mb = pb?.confidenceScore ?? null;
+      } else if (filters.sort === "gross") {
+        ma = pa?.profitGp ?? null;
+        mb = pb?.profitGp ?? null;
+      } else if (filters.sort === "repeat") {
+        ma = pa?.repeat ?? null;
+        mb = pb?.repeat ?? null;
+      } else if (filters.sort === "volume") {
+        ma = a.volume24;
+        mb = b.volume24;
+      }
+      if (ma == null && mb == null) return b.volume1h - a.volume1h;
+      if (ma == null) return 1;
+      if (mb == null) return -1;
+      const diff = filters.sort === "soonest" ? ma - mb : mb - ma;
+      if (diff) return diff;
+      const profit = (pa?.netProfitGp ?? -Infinity) - (pb?.netProfitGp ?? -Infinity);
+      if (profit) return profit;
+      return b.volume1h - a.volume1h;
+    },
+    [filters.sort, qualityByItem],
+  );
+  const sortedVisible = useMemo(() => [...visible].sort(sortMetric), [visible, sortMetric]);
   const sortedMatches = useMemo(
     () => [...rankedMatches].sort(sortMetric),
-    [rankedMatches, filters.sort],
+    [rankedMatches, sortMetric],
   );
   const featured = sortedMatches[0],
     chartRow = featured ?? sortedVisible.find((r) => r.history);
@@ -544,6 +578,7 @@ function TimeArbitrageView() {
             value={filters.sort}
             onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
           >
+            <option value="quality">Best-supported opportunity</option>
             <option value="soonest">Soonest buy window</option>
             <option value="balanced">Balanced: window + ROI + profit/limit</option>
             <option value="profit">Highest net GP / item</option>
@@ -568,6 +603,7 @@ function TimeArbitrageView() {
             <option value="40">Top 40</option>
             <option value="80">Top 80</option>
             <option value="120">Top 120</option>
+            <option value="160">Top 160</option>
             <option value={TOP_N}>Top {TOP_N}</option>
           </select>
         </div>
@@ -678,6 +714,10 @@ function TimeArbitrageView() {
                   <small>(gross {gp(featurePattern?.profitGp)})</small>
                 </span>
                 <span className="live-pill">
+                  Quality score {featured.qualityScore}/100
+                  <small> · heuristic, not a profit forecast</small>
+                </span>
+                <span className="live-pill">
                   {featured.pattern.buyLimit
                     ? `${qty(featured.pattern.buyLimit)} limit · ${gp(featured.pattern.netProfitLimitGp)} net / limit`
                     : "GE limit unavailable"}
@@ -740,11 +780,13 @@ function TimeArbitrageView() {
           <div>
             <h3>Patterns with buy and sell prices</h3>
             <p>
-              {filters.sort === "soonest"
-                ? "Sorted by next local buy window"
-                : filters.sort === "balanced"
-                  ? "Equal-weight score: next window + net ROI + net GP / limit"
-                  : "Sorted by selected net-market metric"}{" "}
+              {filters.sort === "quality"
+                ? "Quality score: in-band live quote (35%), confidence floor (25%), net ROI and GP / limit (30%), historical activity and sample size (10%); heuristic, not forecast"
+                : filters.sort === "soonest"
+                  ? "Sorted by next local buy window"
+                  : filters.sort === "balanced"
+                    ? "Equal-weight score: next window + net ROI + net GP / limit"
+                    : "Sorted by selected net-market metric"}{" "}
               · green = buy · amber = sell · net ROI after estimated tax.
             </p>
           </div>
@@ -773,7 +815,7 @@ function TimeArbitrageView() {
                     {m.pattern.netProfitLimitGp == null
                       ? "GE limit unavailable"
                       : `${gp(m.pattern.netProfitLimitGp)} net/limit`}{" "}
-                    ·{" "}
+                    · Quality {m.qualityScore}/100 ·{" "}
                     {filters.sort === "balanced" ? `combined score ${m.balancedScore}/100 · ` : ""}
                     confidence floor {p.confidenceScore}% · risk {p.riskScore}/100 ·{" "}
                     {ratio == null
@@ -825,7 +867,7 @@ function TimeArbitrageView() {
                   "24h volume / one limit",
                   "Net ROI",
                   "Gross ROI",
-                  "Confidence / risk",
+                  "Confidence / risk / quality",
                   "Repeat",
                 ].map((h) => (
                   <th key={h}>{h}</th>
@@ -893,7 +935,18 @@ function TimeArbitrageView() {
                       {p ? pct(p.netRoi) : "—"}
                     </td>
                     <td>{p ? pct(p.roi) : "—"}</td>
-                    <td>{p ? `${p.confidenceScore}% · ${p.riskScore}/100` : "—"}</td>
+                    <td>
+                      {p ? (
+                        <>
+                          {p.confidenceScore}% · {p.riskScore}/100
+                          <span className="live-table-small">
+                            Quality {qualityByItem.get(row.item.id) ?? "—"}/100
+                          </span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td>{p ? `${Math.round(p.repeat * 100)}% · ${p.count}` : "—"}</td>
                   </tr>
                 );
@@ -918,7 +971,10 @@ function TimeArbitrageView() {
           into UTC 6h windows; the first 70% selects a recurring entry window and a 6–72h pattern
           horizon. The later period is tested against the overlapping OSRS Wiki 30-day 6h history.
           Historical confidence is the 95% Wilson lower bound of net-positive holdout trades; risk
-          is 100 minus that score.
+          is 100 minus that score. The default quality score weights an in-band current quote at
+          35%, confidence at 25%, net ROI and net GP/limit at 15% each, and historical activity and
+          sample size at 5% each. Percentile components compare the current matches, so this
+          relative ranking can change with filters and is not a profit forecast.
         </div>
         <div>
           <strong>Trade and liquidity caveats.</strong> Historical buy references use Wiki average

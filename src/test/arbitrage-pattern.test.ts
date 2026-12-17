@@ -5,6 +5,7 @@ import {
   geTax,
   median,
   minutesUntilBuy,
+  opportunityQualityScore,
   percentileRank,
   quantile,
   volume24,
@@ -24,6 +25,29 @@ describe("arbitrage pattern maths", () => {
     expect(quantile([1, 2, 3, 4], 0.75)).toBe(3);
     expect(wilsonLower(8, 10)).toBe(49);
     expect(percentileRank(2, [1, 2, 3], true)).toBe(0.5);
+  });
+  it("scores current entry fit, confidence, return, limit profit, and evidence", () => {
+    const strong = {
+      priceAligned: true,
+      confidenceScore: 100,
+      netRoiRank: 1,
+      netLimitProfitRank: 1,
+      activityRank: 1,
+      sampleRank: 1,
+    };
+    expect(opportunityQualityScore(strong)).toBe(100);
+    expect(opportunityQualityScore({ ...strong, priceAligned: false })).toBe(65);
+    expect(
+      opportunityQualityScore({
+        ...strong,
+        priceAligned: false,
+        confidenceScore: 0,
+        netRoiRank: Number.NaN,
+        netLimitProfitRank: -1,
+        activityRank: 2,
+        sampleRank: 0,
+      }),
+    ).toBe(5);
   });
   it("buckets and cleans Gloop observations", () => {
     const result = bucketGloop([

@@ -1,4 +1,4 @@
-export const TOP_N = 160;
+export const TOP_N = 240;
 export const STEP = 21600;
 export const MAX_HOLD_STEPS = 12;
 export const TAX_RATE = 0.02;
@@ -63,6 +63,32 @@ const EXEMPT_NAMES = new Set([
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
+}
+
+export function opportunityQualityScore({
+  priceAligned,
+  confidenceScore,
+  netRoiRank,
+  netLimitProfitRank,
+  activityRank,
+  sampleRank,
+}: {
+  priceAligned: boolean;
+  confidenceScore: number;
+  netRoiRank: number;
+  netLimitProfitRank: number;
+  activityRank: number;
+  sampleRank: number;
+}) {
+  const rank = (value: number) => clamp(Number.isFinite(value) ? value : 0, 0, 1);
+  return Math.round(
+    (priceAligned ? 35 : 0) +
+      clamp(Number.isFinite(confidenceScore) ? confidenceScore : 0, 0, 100) * 0.25 +
+      rank(netRoiRank) * 15 +
+      rank(netLimitProfitRank) * 15 +
+      rank(activityRank) * 5 +
+      rank(sampleRank) * 5,
+  );
 }
 
 export function geTax(name: string, sell: number) {
