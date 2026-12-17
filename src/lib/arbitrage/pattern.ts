@@ -12,6 +12,14 @@ export type WikiCandle = {
   highPriceVolume: number;
   lowPriceVolume: number;
 };
+export type HistoricalCycle = {
+  buyAt: number;
+  sellAt: number;
+  buyGp: number;
+  sellGp: number;
+  buyVolume: number;
+  sellVolume: number;
+};
 
 const EXEMPT_NAMES = new Set([
   "old school bond",
@@ -188,6 +196,7 @@ export type ArbitragePattern = {
   exitHour: number;
   holdHours: number;
   stepHours: number;
+  holdoutCycles: HistoricalCycle[];
 };
 
 export function findPattern(
@@ -217,29 +226,21 @@ export function findPattern(
   );
   if (minHold > maxHold) return null;
   const slot = (ts: number) => Math.floor((((ts % 86400) + 86400) % 86400) / step);
-  let best: { entry: number; hold: number; score: number; trainingCycles: number } | null = null;
-  for (let entry = 0; entry < c; entry++) {
-    for (let hold = minHold; hold <= maxHold; hold++) {
-      const trMap = new Map(tr.map((p) => [p.timestamp, p]));
-      const returns: number[] = [];
-      for (const point of tr) {
-        if (slot(point.timestamp) !== entry) continue;
-        const future = trMap.get(point.timestamp + hold * step);
-        if (future && future.price > 0) returns.push((future.price / point.price - 1) * 100);
-      }
-      if (returns.length >= 8) {
-        const score = median(returns);
-        if (score != null && (!best || score > best.score))
-          best = { entry, hold, score, trainingCycles: returns.length };
-      }
-    }
-  }
+  const best = pickTrainingPattern(tr, step, minHold, maxHold);
   if (!best) return null;
   const hoMap = new Map(ho.map((p) => [p.timestamp, p]));
-  const trades: { buy: number; sell: number; tax: number; roi: number; netRoi: number }[] = [];
+  const trades: {
+    buy: number;
+    sell: number;
+    tax: number;
+    roi: number;
+    netRoi: number;
+    cycle: HistoricalCycle;
+  }[] = [];
   for (const point of ho) {
     if (slot(point.timestamp) !== best.entry || point.avgLowPrice <= 0) continue;
-    const future = hoMap.get(point.timestamp + best.hold * step);
+    const sellAt = point.timestamp + best.hold * step;
+    const future = hoMap.get(sellAt);
     if (!future || future.avgHighPrice <= 0) continue;
     const buy = point.avgLowPrice,
       sell = future.avgHighPrice,
@@ -250,6 +251,14 @@ export function findPattern(
       tax,
       roi: (sell / buy - 1) * 100,
       netRoi: ((sell - tax) / buy - 1) * 100,
+      cycle: {
+        buyAt: point.timestamp * 1000,
+        sellAt: sellAt * 1000,
+        buyGp: buy,
+        sellGp: sell,
+        buyVolume: point.lowPriceVolume,
+        sellVolume: future.highPriceVolume,
+      },
     });
   }
   if (trades.length < 3) return null;
@@ -295,6 +304,7 @@ export function findPattern(
     exitHour: Math.round((((best.entry + best.hold) % c) * step) / 3600),
     holdHours: (best.hold * step) / 3600,
     stepHours: step / 3600,
+    holdoutCycles: trades.map((trade) => trade.cycle),
   };
 }
 
@@ -318,11 +328,11 @@ export function enrichPattern(
 }
 
 export function liveQuote(
-  row: { quote: { low: number | null; lowTime: number } },
+  row: { quote: { low: number | null; lowTime: number | null } },
   pattern: ArbitragePattern | null,
   nowMs: number,
 ) {
-  const lowMs = row.quote.lowTime * 1000;
+  const lowMs = (row.quote.lowTime ?? 0) * 1000;
   const quoteAgeMinutes = lowMs > 0 && nowMs ? Math.max(0, (nowMs - lowMs) / 60000) : null;
   const quoteFresh = quoteAgeMinutes != null && quoteAgeMinutes <= 30;
   const priceAligned =
@@ -337,6 +347,98 @@ export function liveQuote(
     else if (quoteAgeMinutes != null) priceStatus = "QUOTE STALE";
   } else if (quoteAgeMinutes == null) priceStatus = "NO LIVE BUY QUOTE";
   return { quoteAgeMinutes, quoteFresh, priceAligned, priceStatus };
+}
+
+function pickTrainingPattern(
+  points: { timestamp: number; price: number }[],
+  step: number,
+  minHoldSteps = 1,
+  maxHoldSteps = MAX_HOLD_STEPS,
+) {
+  const slotsPerDay = Math.round(86400 / step);
+  if (slotsPerDay < 1) return null;
+  const byTimestamp = new Map(points.map((point) => [point.timestamp, point]));
+  let best: { entry: number; hold: number; score: number; trainingCycles: number } | null = null;
+  for (let entry = 0; entry < slotsPerDay; entry++) {
+    for (
+      let hold = Math.max(1, minHoldSteps);
+      hold <= Math.min(MAX_HOLD_STEPS, maxHoldSteps);
+      hold++
+    ) {
+      const returns: number[] = [];
+      for (const point of points) {
+        if (Math.floor((((point.timestamp % 86400) + 86400) % 86400) / step) !== entry) continue;
+        const future = byTimestamp.get(point.timestamp + hold * step);
+        if (future && future.price > 0) returns.push((future.price / point.price - 1) * 100);
+      }
+      if (returns.length >= 8) {
+        const score = median(returns);
+        if (score != null && (!best || score > best.score))
+          best = { entry, hold, score, trainingCycles: returns.length };
+      }
+    }
+  }
+  return best;
+}
+
+export function walkForwardCycles(
+  history: { data: { timestamp: number; price: number }[]; timestep: number },
+  quoteHistory: { data: WikiCandle[]; timestep: number },
+): HistoricalCycle[] {
+  if (history.timestep !== STEP || quoteHistory.timestep !== STEP) return [];
+  const training = history.data
+    .filter((point) => Number.isFinite(point.timestamp) && point.price > 0)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const observed = quoteHistory.data
+    .filter(
+      (point) =>
+        Number.isFinite(point.timestamp) &&
+        Number.isFinite(point.avgHighPrice) &&
+        Number.isFinite(point.avgLowPrice) &&
+        point.avgHighPrice > 0 &&
+        point.avgLowPrice > 0 &&
+        Number.isFinite(point.highPriceVolume) &&
+        Number.isFinite(point.lowPriceVolume),
+    )
+    .sort((a, b) => a.timestamp - b.timestamp);
+  if (training.length < 32 || observed.length < 12) return [];
+
+  const foldSize = 7 * 86400;
+  const firstValidation = Math.max(observed[0]!.timestamp, training[0]!.timestamp + 14 * 86400);
+  const firstFold = Math.ceil(firstValidation / foldSize) * foldSize;
+  const cycles: HistoricalCycle[] = [];
+  const observedByTimestamp = new Map(observed.map((point) => [point.timestamp, point]));
+
+  for (
+    let foldStart = firstFold;
+    foldStart + foldSize <= observed[observed.length - 1]!.timestamp + STEP;
+    foldStart += foldSize
+  ) {
+    const trainingBeforeFold = training.filter((point) => point.timestamp < foldStart);
+    if (trainingBeforeFold.length < 32) continue;
+    const best = pickTrainingPattern(trainingBeforeFold, STEP);
+    if (!best) continue;
+    const foldEnd = foldStart + foldSize;
+
+    for (const point of observed) {
+      if (point.timestamp < foldStart || point.timestamp >= foldEnd) continue;
+      const slot = Math.floor((((point.timestamp % 86400) + 86400) % 86400) / STEP);
+      if (slot !== best.entry || point.avgLowPrice <= 0) continue;
+      const sellAt = point.timestamp + best.hold * STEP;
+      if (sellAt >= foldEnd) continue;
+      const sellPoint = observedByTimestamp.get(sellAt);
+      if (!sellPoint || sellPoint.avgHighPrice <= 0) continue;
+      cycles.push({
+        buyAt: point.timestamp * 1000,
+        sellAt: sellAt * 1000,
+        buyGp: point.avgLowPrice,
+        sellGp: sellPoint.avgHighPrice,
+        buyVolume: point.lowPriceVolume,
+        sellVolume: sellPoint.highPriceVolume,
+      });
+    }
+  }
+  return cycles;
 }
 
 export function minutesUntilBuy(entryHour: number | null, now: number) {

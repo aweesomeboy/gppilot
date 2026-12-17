@@ -10,13 +10,12 @@ export type MappingItem = {
   name: string;
   members?: boolean;
   limit?: number | null;
-  [key: string]: unknown;
 };
 export type LatestQuote = {
   high: number | null;
-  highTime: number;
+  highTime: number | null;
   low: number | null;
-  lowTime: number;
+  lowTime: number | null;
 };
 export type Candidate = { item: MappingItem; quote: LatestQuote; volume1h: number };
 
@@ -33,13 +32,78 @@ const timeseriesCache = new Map<
 >();
 const gloopCache = new Map<number, { at: number; value: GloopPoint[] }>();
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function parseMappingItem(value: unknown): MappingItem | null {
+  const item = asRecord(value);
+  if (
+    !item ||
+    !Number.isSafeInteger(item["id"]) ||
+    typeof item["name"] !== "string" ||
+    (item["members"] != null && typeof item["members"] !== "boolean") ||
+    (item["limit"] != null && (!Number.isSafeInteger(item["limit"]) || Number(item["limit"]) < 1))
+  )
+    return null;
+  return {
+    id: Number(item["id"]),
+    name: item["name"],
+    ...(typeof item["members"] === "boolean" ? { members: item["members"] } : {}),
+    ...(item["limit"] === null || isFiniteNumber(item["limit"]) ? { limit: item["limit"] } : {}),
+  };
+}
+
+function parseLatestQuotes(value: unknown): Record<string, LatestQuote> {
+  const data = asRecord(asRecord(value)?.["data"]);
+  const quotes: Record<string, LatestQuote> = {};
+  if (!data) return quotes;
+  for (const [id, value] of Object.entries(data)) {
+    const quote = asRecord(value);
+    if (!quote) continue;
+    quotes[id] = {
+      high: isFiniteNumber(quote["high"]) ? quote["high"] : null,
+      highTime: isFiniteNumber(quote["highTime"]) ? quote["highTime"] : null,
+      low: isFiniteNumber(quote["low"]) ? quote["low"] : null,
+      lowTime: isFiniteNumber(quote["lowTime"]) ? quote["lowTime"] : null,
+    };
+  }
+  return quotes;
+}
+
+function parseHourVolumes(
+  value: unknown,
+): Record<string, { highPriceVolume?: number; lowPriceVolume?: number }> {
+  const data = asRecord(asRecord(value)?.["data"]);
+  const volumes: Record<string, { highPriceVolume?: number; lowPriceVolume?: number }> = {};
+  if (!data) return volumes;
+  for (const [id, value] of Object.entries(data)) {
+    const volume = asRecord(value);
+    if (!volume) continue;
+    const highPriceVolume = volume["highPriceVolume"];
+    const lowPriceVolume = volume["lowPriceVolume"];
+    if (!isFiniteNumber(highPriceVolume) && !isFiniteNumber(lowPriceVolume)) continue;
+    volumes[id] = {
+      ...(isFiniteNumber(highPriceVolume) ? { highPriceVolume } : {}),
+      ...(isFiniteNumber(lowPriceVolume) ? { lowPriceVolume } : {}),
+    };
+  }
+  return volumes;
+}
+
 async function wiki(path: string) {
   const response = await fetch(`${WIKI}${path}`, {
     headers: UA,
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error(`OSRS Wiki quote feed returned ${response.status}`);
-  return response.json() as Promise<any>;
+  return (await response.json()) as unknown;
 }
 
 export const getArbitrageUniverse = createServerFn({ method: "GET" }).handler(async () => {
@@ -48,21 +112,24 @@ export const getArbitrageUniverse = createServerFn({ method: "GET" }).handler(as
     mapping = mappingCache[0].value;
   else {
     const raw = await wiki("/mapping");
-    mapping = Array.isArray(raw) ? raw : Array.isArray(raw.data) ? raw.data : [];
+    const wrapped = asRecord(raw)?.["data"];
+    const rawItems = Array.isArray(raw) ? raw : Array.isArray(wrapped) ? wrapped : [];
+    mapping = rawItems.map(parseMappingItem).filter((item): item is MappingItem => item !== null);
+    if (!mapping.length) throw new Error("OSRS Wiki returned no usable item mapping.");
     mappingCache[0] = { at: Date.now(), value: mapping };
   }
   let latest: Record<string, LatestQuote>;
   if (latestCache[0] && Date.now() - latestCache[0].at < 60000) latest = latestCache[0].value;
   else {
-    const raw = await wiki("/latest");
-    latest = raw.data ?? {};
+    latest = parseLatestQuotes(await wiki("/latest"));
+    if (!Object.keys(latest).length) throw new Error("OSRS Wiki returned no usable latest quotes.");
     latestCache[0] = { at: Date.now(), value: latest };
   }
   let hour: Record<string, { highPriceVolume?: number; lowPriceVolume?: number }>;
   if (hourCache[0] && Date.now() - hourCache[0].at < 300000) hour = hourCache[0].value;
   else {
-    const raw = await wiki("/1h");
-    hour = raw.data ?? {};
+    hour = parseHourVolumes(await wiki("/1h"));
+    if (!Object.keys(hour).length) throw new Error("OSRS Wiki returned no usable hourly volumes.");
     hourCache[0] = { at: Date.now(), value: hour };
   }
   const candidates = mapping
@@ -79,7 +146,7 @@ export const getArbitrageUniverse = createServerFn({ method: "GET" }).handler(as
     .slice(0, TOP_N);
   const times = [...candidates]
     .flatMap(({ quote }) => [quote.highTime, quote.lowTime])
-    .filter((t) => t > 0);
+    .filter((t): t is number => t != null && t > 0);
   return { candidates, mapped: mapping.length, asOf: times.length ? Math.max(...times) : 0 };
 });
 
@@ -101,22 +168,71 @@ export const getArbitrageHistories = createServerFn({ method: "POST" })
               );
               if (!response.ok)
                 throw new Error(`Weird Gloop 90-day history returned ${response.status}`);
-              const raw = (await response.json()) as Record<string, GloopPoint[]>;
-              const points = raw[String(id)];
+              const points: unknown = asRecord(await response.json())?.[String(id)];
               if (!Array.isArray(points) || points.length === 0)
                 throw new Error(`Weird Gloop returned no 90-day history for item ${id}`);
-              const clean = [...points]
-                .filter((p) => p.price > 0 && Number.isFinite(p.timestamp))
+              const clean = points
+                .map((point) => {
+                  const parsed = asRecord(point);
+                  const parsedId =
+                    typeof parsed?.["id"] === "string" ? Number(parsed["id"]) : parsed?.["id"];
+                  if (
+                    !parsed ||
+                    !Number.isSafeInteger(parsedId) ||
+                    Number(parsedId) <= 0 ||
+                    !isFiniteNumber(parsed["price"]) ||
+                    !isFiniteNumber(parsed["volume"]) ||
+                    !isFiniteNumber(parsed["timestamp"])
+                  )
+                    return null;
+                  return {
+                    id: Number(parsedId),
+                    price: parsed["price"],
+                    volume: parsed["volume"],
+                    timestamp: parsed["timestamp"],
+                  };
+                })
+                .filter((point): point is GloopPoint => point !== null)
+                .filter((point) => point.price > 0)
                 .sort((a, b) => a.timestamp - b.timestamp);
+              if (!clean.length)
+                throw new Error(`Weird Gloop returned no usable 90-day history for item ${id}`);
               gloopCache.set(id, { at: Date.now(), value: clean });
               return clean;
             })(),
             (async () => {
               const cached = timeseriesCache.get(id);
               if (cached && Date.now() - cached.at < 3600000) return cached.value;
-              const raw = await wiki(`/timeseries?id=${id}&lookback=30d`);
-              const dataArray = Array.isArray(raw.data) ? raw.data : [];
-              const clean = { data: dataArray as WikiCandle[], timestep: Number(raw.timestep) };
+              const raw = asRecord(await wiki(`/timeseries?id=${id}&lookback=30d`));
+              const rawData = raw?.["data"];
+              const step = Number(raw?.["timestep"]);
+              if (!Array.isArray(rawData) || !Number.isFinite(step) || step <= 0)
+                throw new Error(`OSRS Wiki returned invalid time-series data for item ${id}`);
+              const dataArray = rawData
+                .map((candle) => {
+                  const parsed = asRecord(candle);
+                  if (
+                    !parsed ||
+                    !isFiniteNumber(parsed["timestamp"]) ||
+                    !isFiniteNumber(parsed["avgHighPrice"]) ||
+                    !isFiniteNumber(parsed["avgLowPrice"]) ||
+                    !isFiniteNumber(parsed["highPriceVolume"]) ||
+                    !isFiniteNumber(parsed["lowPriceVolume"])
+                  )
+                    return null;
+                  return {
+                    timestamp: parsed["timestamp"],
+                    avgHighPrice: parsed["avgHighPrice"],
+                    avgLowPrice: parsed["avgLowPrice"],
+                    highPriceVolume: parsed["highPriceVolume"],
+                    lowPriceVolume: parsed["lowPriceVolume"],
+                  };
+                })
+                .filter((candle): candle is WikiCandle => candle !== null);
+              const clean = {
+                data: dataArray,
+                timestep: step,
+              };
               timeseriesCache.set(id, { at: Date.now(), value: clean });
               return clean;
             })(),
