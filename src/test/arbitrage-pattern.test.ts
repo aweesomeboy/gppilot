@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import {
+  bucketGloop,
+  findPattern,
+  geTax,
+  median,
+  minutesUntilBuy,
+  percentileRank,
+  quantile,
+  volume24,
+  wilsonLower,
+} from "@/lib/arbitrage/pattern";
+
+describe("arbitrage pattern maths", () => {
+  it("applies tax exemptions and the 5m cap", () => {
+    expect(geTax(" Old School Bond ", 100000)).toBe(0);
+    expect(geTax("Rune item", 1000)).toBe(20);
+    expect(geTax("Rune item", 300000000)).toBe(5000000);
+  });
+  it("calculates median, quantile, Wilson confidence, and percentile rank", () => {
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([1, 2, 3, 4])).toBe(2.5);
+    expect(quantile([1, 2, 3, 4], 0.75)).toBe(3);
+    expect(wilsonLower(8, 10)).toBe(49);
+    expect(percentileRank(2, [1, 2, 3], true)).toBe(0.5);
+  });
+  it("buckets and cleans Gloop observations", () => {
+    const result = bucketGloop([
+      { id: 1, price: 100, volume: 2, timestamp: 1000 },
+      { id: 1, price: 200, volume: 3, timestamp: 1001 },
+      { id: 1, price: 0, volume: 50, timestamp: 2000 },
+    ]);
+    expect(result.timestep).toBe(21600);
+    expect(result.data).toEqual([{ timestamp: 0, price: 150, volume: 55 }]);
+  });
+  it("sums 24h volume against the latest observation", () => {
+    const last = Date.UTC(2026, 0, 2);
+    expect(
+      volume24([
+        { id: 1, price: 1, volume: 10, timestamp: last - 86400000 },
+        { id: 1, price: 1, volume: 20, timestamp: last },
+        { id: 1, price: 1, volume: -5, timestamp: last },
+      ]),
+    ).toBe(30);
+  });
+  it("finds and validates a recurring pattern", () => {
+    const history = {
+      timestep: 21600,
+      data: Array.from({ length: 60 }, (_, i) => {
+        const timestamp = i * 21600;
+        return { timestamp, price: Math.floor(i / 4) % 2 === 0 ? 100 : 120 };
+      }),
+    };
+    const quoteHistory = {
+      timestep: 21600,
+      data: Array.from({ length: 60 }, (_, i) => {
+        const timestamp = i * 21600;
+        return {
+          timestamp,
+          avgLowPrice: 100,
+          avgHighPrice: 120,
+          highPriceVolume: 10,
+          lowPriceVolume: 10,
+        };
+      }),
+    };
+    expect(findPattern(history, quoteHistory, 360, "Rune item")).not.toBeNull();
+  });
+  it("counts the minutes until the next UTC entry window", () => {
+    const now = Date.UTC(2026, 0, 1, 11, 30);
+    expect(minutesUntilBuy(12, now)).toBe(30);
+  });
+});

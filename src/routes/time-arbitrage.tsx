@@ -1,1175 +1,914 @@
-import { useQuery, queryOptions } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FlipstoneShell } from "@/components/flipstone/FlipstoneShell";
+import { getArbitrageUniverse, getArbitrageHistories } from "@/lib/arbitrage/sources";
 import {
-  createFileRoute,
-  Link,
-  useNavigate,
-  useRouter,
-  type ErrorComponentProps,
-} from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  Clock3,
-  ExternalLink,
-  RefreshCw,
-  Search,
-  Star,
-} from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { fmt, iconUrl, slugify } from "@/lib/osrs";
-import { getTimeArbitrage, type TimeArbitrageResult } from "@/lib/time-arbitrage.functions";
-import {
-  DEFAULT_HISTORICAL_WIN,
-  HISTORICAL_WIN_CHOICES,
-  HISTORICAL_ROI_CHOICES,
-  matchesHistoricalThresholds,
-  formatTimeArbitrageHour,
-  summarizeTimeArbitrage,
-  type TimeArbitrageItem,
-} from "@/lib/time-arbitrage";
+  enrichPattern,
+  findPattern,
+  liveQuote,
+  median,
+  minutesUntilBuy,
+  percentileRank,
+  type ArbitragePattern,
+  type GloopPoint,
+  type WikiCandle,
+} from "@/lib/arbitrage/pattern";
+import { countdown, gp, hours, pct, qty, quoteTime, windowLabel } from "@/lib/arbitrage/format";
 
-type Membership = "all" | "members" | "f2p";
-type SortMode = "best" | "win" | "net" | "limit" | "volume" | "next-buy";
-type TimeZoneMode = "local" | "utc";
-type SearchFilters = {
+type HistoryResult =
+  | {
+      id: number;
+      history: { data: { timestamp: number; price: number }[]; timestep: number };
+      quoteHistory: { data: WikiCandle[]; timestep: number };
+      volume24: number;
+    }
+  | { id: number; error: true };
+type Row = {
+  item: { id: number; name: string; members?: boolean; limit?: number | null };
+  quote: { high: number | null; highTime: number; low: number | null; lowTime: number };
+  volume1h: number;
+  history?: { data: { timestamp: number; price: number }[]; timestep: number };
+  quoteHistory?: { data: WikiCandle[]; timestep: number };
+  volume24: number;
+};
+type Filters = {
   q: string;
-  membership: Membership;
-  minWin: (typeof HISTORICAL_WIN_CHOICES)[number];
-  minRoi: (typeof HISTORICAL_ROI_CHOICES)[number];
-  minVolume: 1_000 | 10_000 | 100_000;
-  sort: SortMode;
+  members: "all" | "members" | "f2p";
+  hold: number;
+  roi: number;
+  volume: number;
+  sort: string;
 };
-
-const CACHE_TTL = 60 * 60 * 1000;
-const TIME_ZONE_KEY = "osrs-time-arbitrage-time-zone";
-const queryKey = ["time-arbitrage"] as const;
-const arbitrageQuery = queryOptions({
-  queryKey,
-  queryFn: () => getTimeArbitrage({ data: { refresh: false } }),
-  staleTime: CACHE_TTL,
-  retry: false,
-});
-const chartConfig = {
-  price: { label: "Median price", color: "var(--muted-foreground)" },
-};
-
-const parseChoice = <T extends string | number>(
-  value: unknown,
-  choices: readonly T[],
-  fallback: T,
-): T => {
-  const parsed =
-    typeof choices[0] === "number" && typeof value === "string" ? Number(value) : value;
-  return choices.includes(parsed as T) ? (parsed as T) : fallback;
-};
-
-function validateSearch(search: Record<string, unknown>): Partial<SearchFilters> {
-  return {
-    q: typeof search["q"] === "string" ? search["q"].slice(0, 100) : "",
-    membership: parseChoice(search["membership"], ["all", "members", "f2p"] as const, "all"),
-    minWin: parseChoice(search["minWin"], HISTORICAL_WIN_CHOICES, DEFAULT_HISTORICAL_WIN),
-    minRoi: parseChoice(search["minRoi"], HISTORICAL_ROI_CHOICES, 0),
-    minVolume: parseChoice(search["minVolume"], [1_000, 10_000, 100_000] as const, 1_000),
-    sort: parseChoice(
-      search["sort"],
-      ["best", "win", "net", "limit", "volume", "next-buy"] as const,
-      "best",
-    ),
-  };
-}
 
 export const Route = createFileRoute("/time-arbitrage")({
-  validateSearch,
   head: () => ({
     meta: [
-      {
-        title: "OSRS Time Arbitrage — buy at the cheap hour, sell at the peak hour",
-      },
+      { title: "OSRS Time Arbitrage — Flipstone" },
       {
         name: "description",
-        content:
-          "Find the usual cheap and peak hours for OSRS items using hourly Grand Exchange history and walk-forward backtests.",
+        content: "Real 90-day OSRS time arbitrage patterns checked against Wiki candles.",
       },
-      { property: "og:title", content: "GpPilot — OSRS Time Arbitrage" },
-      { property: "og:description", content: "Compare historical win rates, net ROI, and hourly OSRS trading patterns." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
     ],
   }),
-  pendingMs: 200,
-  pendingComponent: TimeArbitrageLoading,
-  component: TimeArbitragePage,
-  errorComponent: TimeArbitrageError,
+  component: TimeArbitrageRoute,
 });
 
-function TimeArbitrageError({ error }: ErrorComponentProps) {
-  const router = useRouter();
+function TimeArbitrageRoute() {
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      <Card className="border-border">
-        <CardContent className="flex flex-col items-center gap-3 p-8 text-center">
-          <h1 className="font-display text-2xl text-gold">Couldn’t load price history</h1>
-          <p className="max-w-lg text-sm text-muted-foreground">
-            {error instanceof Error ? error.message : "The hourly price source is unavailable."}
-          </p>
-          <Button variant="outline" onClick={() => router.invalidate()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Retry
-          </Button>
-        </CardContent>
-      </Card>
-    </main>
+    <FlipstoneShell>
+      <TimeArbitrageView />
+    </FlipstoneShell>
   );
 }
 
-function TimeArbitrageLoading() {
+function PriceBoxes({
+  row,
+  pattern,
+  nowMs,
+  compact = false,
+}: {
+  row: Row;
+  pattern: ArbitragePattern | null;
+  nowMs: number;
+  compact?: boolean;
+}) {
+  const live = liveQuote(row, pattern, nowMs);
+  const minutes = minutesUntilBuy(pattern?.entryHour ?? null, nowMs);
+  const low = row.quote.low;
+  const age =
+    live.quoteAgeMinutes == null ? "age unknown" : `${Math.floor(live.quoteAgeMinutes)}m old`;
   return (
-    <main className="mx-auto max-w-7xl space-y-4 px-4 py-6">
-      <div className="space-y-2">
-        <Skeleton className="h-9 w-72" />
-        <Skeleton className="h-4 w-[28rem] max-w-full" />
+    <div className="live-prices">
+      <div className="live-price buy">
+        <small>BUY WINDOW · historical avg low</small>
+        <strong>{gp(pattern?.buyGp)}</strong>
+        {pattern && (
+          <>
+            <div className="live-note">{windowLabel(pattern.entryHour)}</div>
+            <div className="live-countdown">{countdown(pattern.entryHour, nowMs)}</div>
+          </>
+        )}
+        <div className={`live-confirmation ${live.priceAligned ? "good" : "watch"}`}>
+          {live.priceStatus} · {age}
+        </div>
+        <div className="live-note">
+          {compact ? "Current buy-side" : "Current low-side quote"} {gp(low)} · band ceiling{" "}
+          {gp(pattern?.buyZoneMaxGp)}
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {Array.from({ length: 4 }, (_, index) => (
-          <Skeleton key={index} className="h-24 rounded-lg" />
-        ))}
+      <div className="live-price sell">
+        <small>SELL TARGET · historical avg high</small>
+        <strong>{gp(pattern?.sellGp)}</strong>
+        {pattern && <div className="live-note">{windowLabel(pattern.exitHour)}</div>}
       </div>
-      <p className="text-sm text-muted-foreground">Analysing hourly prices for 150 items…</p>
-      <div className="hidden space-y-2 md:block">
-        {Array.from({ length: 8 }, (_, index) => (
-          <Skeleton key={index} className="h-11 rounded-md" />
-        ))}
-      </div>
-      <div className="space-y-2 md:hidden">
-        {Array.from({ length: 8 }, (_, index) => (
-          <Skeleton key={index} className="h-28 rounded-lg" />
-        ))}
-      </div>
-    </main>
+    </div>
   );
 }
 
-function TimeArbitragePage() {
-  const parsedFilters = Route.useSearch();
-  const filters: SearchFilters = {
-    q: parsedFilters.q ?? "",
-    membership: parsedFilters.membership ?? "all",
-    minWin: parsedFilters.minWin ?? DEFAULT_HISTORICAL_WIN,
-    minRoi: parsedFilters.minRoi ?? 0,
-    minVolume: parsedFilters.minVolume ?? 1_000,
-    sort: parsedFilters.sort ?? "best",
-  };
-  const navigate = useNavigate({ from: "/time-arbitrage" });
-  const refreshRequested = useRef(false);
-  const rowRefs = useRef(new Map<number, HTMLElement>());
-  const mobileRefs = useRef(new Map<number, HTMLElement>());
-  const query = useQuery({
-    ...arbitrageQuery,
-    queryFn: () => getTimeArbitrage({ data: { refresh: refreshRequested.current } }),
+function Chart({ row }: { row?: Row }) {
+  const data = row?.history?.data ?? [];
+  const sampled = data.filter((_, i) => i % Math.max(1, Math.ceil(data.length / 48)) === 0);
+  if (data.length && sampled[sampled.length - 1]?.timestamp !== data[data.length - 1]?.timestamp)
+    sampled.push(data[data.length - 1]!);
+  const prices = sampled.map((p) => p.price).filter((p) => p > 0);
+  const min = prices.length ? Math.min(...prices) : 0,
+    max = prices.length ? Math.max(...prices) : 1,
+    n = sampled.length;
+  let d = "";
+  for (let i = 0; i < n; i++) {
+    const p = sampled[i]!;
+    const x = 18 + i * (554 / Math.max(1, n - 1));
+    const y = 95 - ((p.price - min) / (max - min || 1)) * 74;
+    d += `${i ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)} `;
+  }
+  return (
+    <article className="live-card live-chart">
+      <div className="live-kicker">90-day Weird Gloop price evidence</div>
+      <div className="live-chart-title">
+        {row ? `${row.item.name} · 90-day observed prices` : "Observed market prices"}
+      </div>
+      {n ? (
+        <svg
+          viewBox="0 0 590 120"
+          role="img"
+          aria-label="Real Weird Gloop 90-day historical price series"
+        >
+          <line x1="18" y1="96" x2="572" y2="96" stroke="#DDE7E1" />
+          <path
+            d={d}
+            fill="none"
+            stroke="#16855D"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {sampled.map((p, i) => {
+            const x = 18 + i * (554 / Math.max(1, n - 1)),
+              y = 95 - ((p.price - min) / (max - min || 1)) * 74;
+            return (
+              <circle key={p.timestamp} cx={x} cy={y} r="3" fill="#16855D">
+                <title>{gp(p.price)}</title>
+              </circle>
+            );
+          })}
+          <text x="18" y="115" fill="#66756E" fontSize="9">
+            Older
+          </text>
+          <text x="572" y="115" fill="#66756E" fontSize="9" textAnchor="end">
+            Latest
+          </text>
+        </svg>
+      ) : (
+        <div className="live-empty">
+          <strong>
+            {row ? "Loading observed price history…" : "No usable historical candles."}
+          </strong>
+        </div>
+      )}
+      <div className="live-legend">
+        Weird Gloop observed prices grouped into real 6h UTC windows; no sample prices are inserted.
+      </div>
+    </article>
+  );
+}
+
+function TimeArbitrageView() {
+  const [filters, setFilters] = useState<Filters>({
+    q: "",
+    members: "all",
+    hold: 360,
+    roi: 0,
+    volume: 1000,
+    sort: "soonest",
   });
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [timeZoneMode, setTimeZoneMode] = useState<TimeZoneMode>("local");
-  const [hydrated, setHydrated] = useState(false);
-  const [now, setNow] = useState(0);
+  const [status, setStatus] = useState<"loading" | "history" | "ready" | "error">("loading");
+  const [progress, setProgress] = useState(
+    "Connecting to Weird Gloop 90-day history and live OSRS quotes…",
+  );
+  const [failed, setFailed] = useState(0),
+    [rows, setRows] = useState<Row[]>([]);
+  const [candidates, setCandidates] = useState<Row[]>([]),
+    [mapped, setMapped] = useState(0),
+    [asOf, setAsOf] = useState(0);
+  const [errorText, setErrorText] = useState(""),
+    [nowMs, setNowMs] = useState(() => Date.now()),
+    [refreshKey, setRefreshKey] = useState(0);
+  const [alertsOn, setAlertsOn] = useState(false),
+    [alertStatus, setAlertStatus] = useState("Alerts off");
+  const alerted = useRef(new Set<string>());
 
   useEffect(() => {
-    const savedMode = window.localStorage.getItem(TIME_ZONE_KEY);
-    if (savedMode === "utc" || savedMode === "local") setTimeZoneMode(savedMode);
-    setHydrated(true);
-    setNow(Date.now());
-    const interval = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(interval);
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(id);
   }, []);
 
   useEffect(() => {
-    if (hydrated) window.localStorage.setItem(TIME_ZONE_KEY, timeZoneMode);
-  }, [hydrated, timeZoneMode]);
-
-  const updateFilters = (change: Partial<SearchFilters>) => {
-    void navigate({ search: (previous) => ({ ...previous, ...change }) });
-  };
-
-  const refresh = async () => {
-    refreshRequested.current = true;
-    try {
-      await query.refetch();
-    } finally {
-      refreshRequested.current = false;
+    let cancelled = false;
+    async function load() {
+      setStatus("loading");
+      setProgress("Connecting to Weird Gloop 90-day history and live OSRS quotes…");
+      setRows([]);
+      setCandidates([]);
+      setFailed(0);
+      setErrorText("");
+      try {
+        const universe = await getArbitrageUniverse();
+        if (cancelled) return;
+        setMapped(universe.mapped);
+        setAsOf(universe.asOf);
+        const initial: Row[] = universe.candidates.map((c) => ({ ...c, volume24: 0 })) as Row[];
+        setCandidates(initial);
+        setStatus("history");
+        setProgress("Loading 90-day Weird Gloop history and 30-day buy/sell candles…");
+        let loaded = 0,
+          failures = 0;
+        for (let i = 0; i < initial.length; i += 8) {
+          const batch = initial.slice(i, i + 8);
+          const results = (await getArbitrageHistories({
+            data: { ids: batch.map((r) => r.item.id) },
+          })) as HistoryResult[];
+          if (cancelled) return;
+          const additions: Row[] = [];
+          for (const result of results) {
+            const row = batch.find((r) => r.item.id === result.id)!;
+            if ("error" in result) failures++;
+            else
+              additions.push({
+                ...row,
+                history: result.history,
+                quoteHistory: result.quoteHistory,
+                volume24: result.volume24,
+              });
+            loaded++;
+          }
+          setRows((prev) => [...prev, ...additions]);
+          setFailed(failures);
+          setProgress(`Checking real 90-day patterns · ${loaded} / ${initial.length} markets`);
+        }
+        if (cancelled) return;
+        setStatus("ready");
+        setProgress(`90-day pattern scan complete · ${loaded - failures} paired histories loaded`);
+      } catch (error) {
+        if (cancelled) return;
+        setStatus("error");
+        setErrorText(
+          error instanceof Error ? error.message : "The public price feeds could not be reached.",
+        );
+        setProgress("No substitute data is shown.");
+      }
     }
-  };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
 
-  if (query.isLoading && !query.data) return <TimeArbitrageLoading />;
-  if (query.isError && !query.data) {
-    return (
-      <main className="mx-auto max-w-7xl px-4 py-8">
-        <ErrorCard error={query.error} onRetry={() => void refresh()} />
-      </main>
-    );
+  const computed = useMemo(
+    () =>
+      rows.map((row) => {
+        const pattern =
+          row.history && row.quoteHistory
+            ? findPattern(row.history, row.quoteHistory, filters.hold, row.item.name)
+            : null;
+        return { ...row, pattern: { pattern, ...enrichPattern(row, pattern) } };
+      }),
+    [rows, filters.hold],
+  );
+
+  const visible = useMemo(
+    () =>
+      computed.filter((row) => {
+        if (filters.members === "members" && !row.item.members) return false;
+        if (filters.members === "f2p" && row.item.members !== false) return false;
+        if (!row.item.name.toLowerCase().includes(filters.q.trim().toLowerCase())) return false;
+        return row.volume24 >= filters.volume;
+      }),
+    [computed, filters],
+  );
+  const matches = useMemo(
+    () =>
+      visible
+        .filter((row) => row.pattern.pattern && row.pattern.pattern.netRoi >= filters.roi)
+        .map((row) => {
+          const pattern = row.pattern.pattern!;
+          return {
+            ...row,
+            live: liveQuote(row, pattern, nowMs),
+            minutes: minutesUntilBuy(pattern.entryHour, nowMs),
+          };
+        }),
+    [visible, filters.roi, nowMs],
+  );
+
+  const rankedMatches = useMemo(() => {
+    const nets = matches
+      .map((m) => m.pattern.pattern?.netRoi ?? null)
+      .filter((x): x is number => x != null);
+    const profits = matches
+      .map((m) => m.pattern.netProfitLimitGp)
+      .filter((x): x is number => x != null);
+    const times = matches.map((m) => m.minutes).filter((x): x is number => x != null);
+    return matches.map((m) => {
+      const p = m.pattern.pattern!;
+      let balancedScore = 0;
+      if (matches.length) {
+        balancedScore = Math.round(
+          ((percentileRank(m.minutes ?? 0, times, true) +
+            percentileRank(p.netRoi, nets) +
+            percentileRank(m.pattern.netProfitLimitGp ?? 0, profits)) /
+            3) *
+            100,
+        );
+      }
+      return { ...m, balancedScore };
+    });
+  }, [matches]);
+
+  const sortMetric = (a: any, b: any) => {
+    const pa = a.pattern.pattern,
+      pb = b.pattern.pattern;
+    let ma: number | null = null,
+      mb: number | null = null;
+    if (filters.sort === "soonest") {
+      ma = a.minutes;
+      mb = b.minutes;
+    } else if (filters.sort === "balanced") {
+      ma = a.balancedScore;
+      mb = b.balancedScore;
+    } else if (filters.sort === "profit") {
+      ma = pa?.netProfitGp ?? null;
+      mb = pb?.netProfitGp ?? null;
+    } else if (filters.sort === "netLimit") {
+      ma = a.pattern.netProfitLimitGp;
+      mb = b.pattern.netProfitLimitGp;
+    } else if (filters.sort === "netroi") {
+      ma = pa?.netRoi ?? null;
+      mb = pb?.netRoi ?? null;
+    } else if (filters.sort === "confidence") {
+      ma = pa?.confidenceScore ?? null;
+      mb = pb?.confidenceScore ?? null;
+    } else if (filters.sort === "gross") {
+      ma = pa?.profitGp ?? null;
+      mb = pb?.profitGp ?? null;
+    } else if (filters.sort === "repeat") {
+      ma = pa?.repeat ?? null;
+      mb = pb?.repeat ?? null;
+    } else if (filters.sort === "volume") {
+      ma = a.volume24;
+      mb = b.volume24;
+    }
+    if (ma == null && mb == null) return b.volume1h - a.volume1h;
+    if (ma == null) return 1;
+    if (mb == null) return -1;
+    const diff = filters.sort === "soonest" ? ma - mb : mb - ma;
+    if (diff) return diff;
+    const profit = (pa?.netProfitGp ?? -Infinity) - (pb?.netProfitGp ?? -Infinity);
+    if (profit) return profit;
+    return b.volume1h - a.volume1h;
+  };
+  const sortedVisible = useMemo(
+    () => [...visible].sort(sortMetric),
+    [visible, filters.sort, rankedMatches],
+  );
+  const sortedMatches = useMemo(
+    () => [...rankedMatches].sort(sortMetric),
+    [rankedMatches, filters.sort],
+  );
+  const featured = sortedMatches[0],
+    chartRow = featured ?? sortedVisible.find((r) => r.history);
+  const entryWatch = sortedMatches
+    .filter((m) => m.live.priceAligned && m.minutes != null && m.minutes <= 30)
+    .slice(0, 3);
+  const medianNetRoi = median(sortedMatches.map((m) => m.pattern.pattern!.netRoi));
+  const inBand = sortedMatches.filter((m) => m.live.priceAligned).length;
+
+  useEffect(() => {
+    if (
+      !alertsOn ||
+      status !== "ready" ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    for (const m of sortedMatches) {
+      if (!m.live.priceAligned || m.minutes == null || m.minutes > 30) continue;
+      const open = m.minutes === 0 ? "open" : "approaching";
+      const p = m.pattern.pattern!;
+      const key = `${m.item.id}:${new Date(nowMs).toISOString().slice(0, 10)}:${p.entryHour}:${open}`;
+      if (alerted.current.has(key)) continue;
+      alerted.current.add(key);
+      new Notification(open === "open" ? "OSRS buy window open" : "OSRS buy window approaching", {
+        body: `${m.item.name} · ${gp(m.quote.low)} low-side quote is within the historical buy band.`,
+      });
+    }
+  }, [alertsOn, status, nowMs, sortedMatches]);
+
+  async function toggleAlerts() {
+    if (alertsOn) {
+      setAlertsOn(false);
+      setAlertStatus("Alerts paused");
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setAlertStatus("Browser alerts unavailable");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setAlertStatus("Notifications blocked in browser settings");
+      return;
+    }
+    const permission =
+      Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (permission === "granted") {
+      setAlertsOn(true);
+      setAlertStatus("Alerts on · this tab must stay open");
+    } else setAlertStatus("Alerts not permitted");
   }
 
-  if (!query.data) return <TimeArbitrageLoading />;
-  const result = query.data;
-  const filtered = filterItems(result.items, filters, now);
-  const timezone = timeZoneMode === "utc" || !hydrated ? "UTC" : undefined;
-  const nextEvents = getUpcomingEvents(filtered, now);
-  const currentLabel = now ? formatPlanDate(now, timezone) : "today";
+  const refresh = () => {
+    setStatus("loading");
+    setRefreshKey((k) => k + 1);
+  };
+
+  const featurePattern = featured?.pattern.pattern ?? null;
+  const liveFeatured =
+    featurePattern && featured ? liveQuote(featured, featurePattern, nowMs) : null;
 
   return (
-    <main className="time-arbitrage-view mx-auto w-full max-w-[1440px] space-y-2.5 px-4 py-4 sm:px-8 sm:py-3">
-      <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="font-display text-2xl font-bold text-gold sm:text-3xl">
-              Time Arbitrage
-            </h1>
-            <span className="rounded-full border border-border px-3 py-1 text-xs font-mono text-muted-foreground">
-              UTC
-            </span>
+    <div className="live">
+      <header className="live-head">
+        <div>
+          <h1>Time arbitrage</h1>
+          <div className="live-sub">
+            Patterns learned from 90 days of Weird Gloop history; buy/sell references checked
+            against real OSRS Wiki candles.
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Plan for <span className="font-mono">{currentLabel}</span> · buy at the low hour, sell
-            at the peak hour, repeat tomorrow
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-          <span className="mr-1 font-mono text-xs text-muted-foreground">
-            Updated {formatAge(now, result.at)}
-          </span>
-          <ToggleGroup
-            type="single"
-            value={timeZoneMode}
-            onValueChange={(value) => {
-              if (value === "local" || value === "utc") setTimeZoneMode(value);
-            }}
-            aria-label="Time display zone"
-            className="rounded-md border border-border bg-card p-0.5"
-          >
-            <ToggleGroupItem
-              value="local"
-              aria-label="Show times in local time"
-              className="h-8 px-3 text-xs data-[state=on]:bg-gold/15 data-[state=on]:text-gold"
-            >
-              Local
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="utc"
-              aria-label="Show times in UTC"
-              className="h-8 px-3 text-xs data-[state=on]:bg-gold/15 data-[state=on]:text-gold"
-            >
-              UTC
-            </ToggleGroupItem>
-          </ToggleGroup>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void refresh()}
-            disabled={query.isFetching}
-          >
-            <RefreshCw className={`mr-2 h-4 w-4 ${query.isFetching ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+        <div className="live-badge">
+          <i
+            className={`live-dot ${status === "loading" || status === "history" ? "wait" : status === "error" ? "err" : ""}`}
+          />
+          GLOOP 90D · WIKI QUOTES
         </div>
       </header>
-
-      {(query.isError || result.stale) && (
-        <div className="rounded-md border border-gold/40 bg-gold/10 px-3 py-2 text-sm text-gold">
-          Showing data from{" "}
-          <span className="font-mono">
-            {formatPlanDate(result.at, timezone)} {formatEventTime(result.at, timezone)}
-          </span>{" "}
-          because the latest refresh failed.
-        </div>
-      )}
-
-      <Stats totals={summarizeTimeArbitrage(filtered)} />
-
-      <NextUp
-        events={nextEvents.withinWindow}
-        next={nextEvents.next}
-        now={now}
-        timezone={timezone}
-        onSelect={(id) => {
-          setExpandedId(id);
-          window.requestAnimationFrame(() => {
-            const target = window.matchMedia("(min-width: 768px)").matches
-              ? rowRefs.current.get(id)
-              : mobileRefs.current.get(id);
-            target?.scrollIntoView({ behavior: "smooth", block: "center" });
-          });
-        }}
-      />
-
-      <FilterBar filters={filters} onChange={updateFilters} />
-      <p className="text-xs text-muted-foreground">
-        Historical win rate is the share of simulated trades profitable after GE tax, not ROI.
-        Minimum net ROI filters the average historical return. Historical results do not guarantee future profit or fills.
-      </p>
-
-      {filtered.length === 0 ? (
-        <Card className="border-border">
-          <CardContent className="flex flex-col items-center gap-3 p-8 text-center">
-            <p className="text-muted-foreground">No items match these filters</p>
-            <Button
-              variant="outline"
-              onClick={() =>
-                void navigate({
-                  search: {
-                    q: "",
-                    membership: "all",
-                    minWin: DEFAULT_HISTORICAL_WIN,
-                    minRoi: 0,
-                    minVolume: 1_000,
-                    sort: "best",
-                  },
-                })
-              }
-            >
-              Reset filters
-            </Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <ResultsTable
-              items={filtered}
-              expandedId={expandedId}
-              setExpandedId={setExpandedId}
-              rowRefs={rowRefs}
-              now={now}
-              timezone={timezone}
-            />
-          </div>
-          <div className="space-y-2 md:hidden">
-            {filtered.map((item) => (
-              <MobileResultCard
-                key={item.id}
-                item={item}
-                expanded={expandedId === item.id}
-                onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
-                cardRefs={mobileRefs}
-                now={now}
-                timezone={timezone}
-              />
-            ))}
-          </div>
-        </>
-      )}
-
-      {result.skipped > 0 && (
-        <p className="text-xs text-muted-foreground">{result.skipped} items skipped (no data)</p>
-      )}
-      <p className="pb-2 text-xs text-muted-foreground">
-        Past results don’t guarantee future prices · hourly OSRS Wiki data · net after{" "}
-        <span className="font-mono">2%</span> GE tax
-      </p>
-    </main>
-  );
-}
-
-function ErrorCard({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  return (
-    <Card className="border-border">
-      <CardContent className="flex flex-col items-center gap-3 p-8 text-center">
-        <h1 className="font-display text-2xl text-gold">Couldn’t load price history</h1>
-        <p className="max-w-lg text-sm text-muted-foreground">
-          {error instanceof Error ? error.message : "The hourly price source is unavailable."}
-        </p>
-        <Button variant="outline" onClick={onRetry}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Retry
-        </Button>
-      </CardContent>
-    </Card>
-  );
-}
-
-function Stats({ totals }: { totals: TimeArbitrageResult["totals"] }) {
-  const cards = [
-    {
-      label: "Trades measured",
-      value: fmt(totals.trades),
-      caption: "Unique buy → sell opportunities",
-      color: "text-foreground",
-    },
-    {
-      label: "Winning trades",
-      value: `${Math.round(totals.winPct)}%`,
-      caption: "Closed trades with profit",
-      color: "text-up",
-    },
-    {
-      label: "Avg net / trade",
-      value: `${signedPercent(totals.avgNetPct)}`,
-      caption: "Average profit per trade",
-      color: totals.avgNetPct >= 0 ? "text-up" : "text-down",
-    },
-    {
-      label: "Lost >5%",
-      value: `${totals.lostOver5Pct.toFixed(1)}%`,
-      caption: "Share of trades with >5% loss",
-      color: "text-down",
-    },
-  ];
-
-  return (
-    <section
-      className="grid grid-cols-2 gap-2.5 md:grid-cols-4 md:gap-3"
-      aria-label="Backtest summary"
-    >
-      {cards.map((card) => (
-        <Card key={card.label} className="rounded-lg border-border shadow-none">
-          <CardContent className="p-3">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground sm:text-xs">
-              {card.label}
-            </div>
-            <div
-              className={`mt-1 font-mono text-2xl font-bold tabular-nums ${card.color}`}
-            >
-              {card.value}
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">{card.caption}</div>
-          </CardContent>
-        </Card>
-      ))}
-    </section>
-  );
-}
-
-type UpcomingEvent = {
-  item: TimeArbitrageItem;
-  kind: "buy" | "sell";
-  at: number;
-};
-
-function getUpcomingEvents(items: TimeArbitrageItem[], now: number) {
-  if (!now) return { withinWindow: [] as UpcomingEvent[], next: null as UpcomingEvent | null };
-  const upcoming = items
-    .flatMap((item) => {
-      const buy = item.buyHour == null ? null : nextOccurrence(item.buyHour, now);
-      const sell = item.sellHour == null ? null : nextOccurrence(item.sellHour, now);
-      return [
-        ...(buy == null ? [] : [{ item, kind: "buy" as const, at: buy }]),
-        ...(sell == null ? [] : [{ item, kind: "sell" as const, at: sell }]),
-      ];
-    })
-    .sort((a, b) => a.at - b.at);
-  const end = now + 3 * 60 * 60 * 1000;
-  return {
-    withinWindow: upcoming.filter((event) => event.at <= end).slice(0, 3),
-    next: upcoming[0] ?? null,
-  };
-}
-
-function NextUp({
-  events,
-  next,
-  now,
-  timezone,
-  onSelect,
-}: {
-  events: UpcomingEvent[];
-  next: UpcomingEvent | null;
-  now: number;
-  timezone: string | undefined;
-  onSelect: (id: number) => void;
-}) {
-  return (
-    <Card className="rounded-md border-gold/70 bg-card shadow-none">
-      <CardContent className="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:gap-4">
-        <div className="flex shrink-0 items-center gap-2 text-xs font-bold uppercase tracking-wide text-gold">
-          <Clock3 className="h-4 w-4" />
-          Next up
-        </div>
-        {events.length ? (
-          <div className="grid min-w-0 flex-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            {events.map((event) => (
-              <button
-                type="button"
-                key={`${event.item.id}-${event.kind}`}
-                onClick={() => onSelect(event.item.id)}
-                className="min-w-0 px-2 py-1 text-left text-xs text-gold hover:bg-gold/5 sm:px-4"
-              >
-                <span className="font-medium">{event.kind === "buy" ? "Buy" : "Sell"} </span>
-                <span className="font-semibold">{event.item.name}</span>
-                <span className="text-muted-foreground">
-                  {" "}
-                  <span className="font-mono">
-                    {countdown(event.at - now)} ({formatEventTime(event.at, timezone)})
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-            Nothing in the next 3 hours.
-            {next && (
-              <>
-                {" "}
-                Next: <span className="text-gold">{next.item.name}</span> at{" "}
-                <span className="font-mono">{formatEventTime(next.at, timezone)}</span>
-              </>
-            )}
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function FilterBar({
-  filters,
-  onChange,
-}: {
-  filters: SearchFilters;
-  onChange: (change: Partial<SearchFilters>) => void;
-}) {
-  return (
-    <section
-      className="arbitrage-filter-bar grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(10rem,1.4fr)_auto_minmax(10rem,1fr)_minmax(9rem,0.8fr)_minmax(9rem,0.8fr)_minmax(9rem,1fr)]"
-      aria-label="Filter results"
-    >
-      <div className="relative min-w-0 flex-1 sm:min-w-48">
-        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={filters.q}
-          onChange={(event) => onChange({ q: event.target.value })}
-          placeholder="Filter items…"
-          aria-label="Filter items"
-          className="pl-9"
-        />
-      </div>
-      <ToggleGroup
-        type="single"
-        value={filters.membership}
-        onValueChange={(value) => {
-          if (value) onChange({ membership: value as Membership });
-        }}
-        aria-label="Membership filter"
-        className="shrink-0 rounded-md border border-border bg-card p-0.5"
-      >
-        {(["all", "members", "f2p"] as const).map((membership) => (
-          <ToggleGroupItem
-            key={membership}
-            value={membership}
-            className="h-8 px-3 text-xs capitalize data-[state=on]:bg-gold/15 data-[state=on]:text-gold"
-          >
-            {membership === "f2p" ? "F2P" : membership === "all" ? "All" : "Members"}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <Select
-        value={String(filters.minWin)}
-        onValueChange={(value) => onChange({ minWin: Number(value) as SearchFilters["minWin"] })}
-      >
-        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum historical win rate">
-          <SelectValue>{`Min win rate: ${filters.minWin === 0 ? "Any" : `${filters.minWin}%`}`}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {HISTORICAL_WIN_CHOICES.map((value) => (
-            <SelectItem key={value} value={String(value)} className="font-mono">
-              {value === 0 ? "Any" : `${value}%`}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select
-        value={String(filters.minRoi)}
-        onValueChange={(value) => onChange({ minRoi: Number(value) as SearchFilters["minRoi"] })}
-      >
-        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum net ROI">
-          <SelectValue>{`Min net ROI: ${filters.minRoi === 0 ? "Any" : `${filters.minRoi}%`}`}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {HISTORICAL_ROI_CHOICES.map((value) => (
-            <SelectItem key={value} value={String(value)} className="font-mono">
-              {value === 0 ? "Any" : `${value}%`}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select
-        value={String(filters.minVolume)}
-        onValueChange={(value) =>
-          onChange({ minVolume: Number(value) as SearchFilters["minVolume"] })
-        }
-      >
-        <SelectTrigger className="w-full font-mono sm:w-full" aria-label="Minimum 24-hour volume">
-          <SelectValue>{`Min volume: ${fmt(filters.minVolume)}`}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {[1_000, 10_000, 100_000].map((value) => (
-            <SelectItem key={value} value={String(value)} className="font-mono">
-              {fmt(value)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={filters.sort} onValueChange={(value) => onChange({ sort: value as SortMode })}>
-        <SelectTrigger className="w-full sm:w-full" aria-label="Sort items">
-          <SelectValue>{`Sort: ${sortLabel(filters.sort)}`}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="best">Best overall</SelectItem>
-          <SelectItem value="win">Win %</SelectItem>
-          <SelectItem value="net">Avg net %</SelectItem>
-          <SelectItem value="limit">Per limit</SelectItem>
-          <SelectItem value="volume">Volume</SelectItem>
-          <SelectItem value="next-buy">Next buy time</SelectItem>
-        </SelectContent>
-      </Select>
-    </section>
-  );
-}
-
-function sortLabel(sort: SortMode) {
-  return {
-    best: "Best overall",
-    win: "Win %",
-    net: "Avg net %",
-    limit: "Per limit",
-    volume: "Volume",
-    "next-buy": "Next buy time",
-  }[sort];
-}
-
-function filterItems(items: TimeArbitrageItem[], filters: SearchFilters, now: number) {
-  const term = filters.q.trim().toLocaleLowerCase();
-  return items
-    .filter((item) => {
-      if (term && !item.name.toLocaleLowerCase().includes(term)) return false;
-      if (filters.membership === "members" && !item.members) return false;
-      if (filters.membership === "f2p" && item.members) return false;
-      return matchesHistoricalThresholds(item, filters.minWin, filters.minRoi) && item.volume24h >= filters.minVolume;
-    })
-    .sort((a, b) => {
-      if (filters.sort === "win") return b.winPct - a.winPct;
-      if (filters.sort === "net") return b.avgNetPct - a.avgNetPct;
-      if (filters.sort === "limit") return (b.perLimit ?? -Infinity) - (a.perLimit ?? -Infinity);
-      if (filters.sort === "volume") return b.volume24h - a.volume24h;
-      if (filters.sort === "next-buy") {
-        return nextOccurrence(a.buyHour ?? 0, now) - nextOccurrence(b.buyHour ?? 0, now);
-      }
-      const score = (item: TimeArbitrageItem) =>
-        (item.winPct / 100) * item.avgNetPct * Math.log10(item.volume24h);
-      return score(b) - score(a);
-    });
-}
-
-function ResultsTable({
-  items,
-  expandedId,
-  setExpandedId,
-  rowRefs,
-  now,
-  timezone,
-}: {
-  items: TimeArbitrageItem[];
-  expandedId: number | null;
-  setExpandedId: (id: number | null) => void;
-  rowRefs: { current: Map<number, HTMLElement> };
-  now: number;
-  timezone: string | undefined;
-}) {
-  return (
-    <div className="arbitrage-results min-w-0 overflow-x-auto rounded-md border border-border bg-card">
-      <Table className="min-w-[980px] table-fixed border-separate border-spacing-0">
-        <TableHeader>
-          <TableRow className="bg-card hover:bg-card">
-            <TableHead className="pinned-cell w-[20%]">Item</TableHead>
-            <TableHead className="w-[15%]">Record</TableHead>
-            <TableHead className="w-[11%]">Buy</TableHead>
-            <TableHead className="w-8 text-center" aria-label="Direction" />
-            <TableHead className="w-[11%]">Sell</TableHead>
-            <TableHead className="w-[13%]">Net / trade</TableHead>
-            <TableHead className="w-[12%]">Per limit</TableHead>
-            <TableHead className="w-[11%]">Volume 24h</TableHead>
-            <TableHead className="w-10" aria-label="Expand" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {items.map((item) => {
-            const expanded = expandedId === item.id;
-            const soon =
-              item.buyHour != null && nextOccurrence(item.buyHour, now) - now <= 60 * 60 * 1000;
-            return (
-              <Fragment key={item.id}>
-                <TableRow
-                  ref={(element) => {
-                    if (element) rowRefs.current.set(item.id, element);
-                    else rowRefs.current.delete(item.id);
-                  }}
-                  tabIndex={0}
-                  aria-expanded={expanded}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setExpandedId(expanded ? null : item.id);
-                    }
-                  }}
-                  onClick={() => setExpandedId(expanded ? null : item.id)}
-                  className={`cursor-pointer ${expanded ? "bg-accent/40" : ""} ${soon ? "border-l-2 border-l-gold" : ""}`}
-                >
-                  <TableCell className="pinned-cell font-medium">
-                    <ItemLabel item={item} />
-                  </TableCell>
-                  <TableCell>
-                    <Record item={item} />
-                  </TableCell>
-                  <TableCell>
-                    <TimePrice
-                      hour={item.buyHour}
-                      price={item.expectedBuyGp}
-                      timezone={timezone}
-                      now={now}
-                    />
-                  </TableCell>
-                  <TableCell className="text-center text-muted-foreground">
-                    <ArrowRight className="mx-auto h-4 w-4" />
-                  </TableCell>
-                  <TableCell>
-                    <TimePrice
-                      hour={item.sellHour}
-                      price={item.expectedSellGp}
-                      timezone={timezone}
-                      now={now}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <NetTrade item={item} />
-                  </TableCell>
-                  <TableCell className="font-mono tabular-nums">
-                    <span
-                      className={
-                        item.perLimit != null && item.perLimit >= 0 ? "text-up" : "text-down"
-                      }
-                    >
-                      {signedGp(item.perLimit)}
-                    </span>
-                  </TableCell>
-                  <TableCell className="font-mono tabular-nums">
-                    {formatVolume(item.volume24h)}
-                  </TableCell>
-                  <TableCell className="text-center text-muted-foreground">
-                    {expanded ? (
-                      <ChevronUp className="mx-auto h-4 w-4 text-gold" />
-                    ) : (
-                      <ChevronDown className="mx-auto h-4 w-4" />
-                    )}
-                  </TableCell>
-                </TableRow>
-                {expanded && (
-                  <TableRow className="bg-background hover:bg-background">
-                    <TableCell colSpan={9} className="p-2 sm:p-3">
-                      <Collapsible open>
-                        <CollapsibleContent>
-                          <ItemDetails item={item} timezone={timezone} now={now} />
-                        </CollapsibleContent>
-                      </Collapsible>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </Fragment>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-
-function MobileResultCard({
-  item,
-  expanded,
-  onToggle,
-  cardRefs,
-  now,
-  timezone,
-}: {
-  item: TimeArbitrageItem;
-  expanded: boolean;
-  onToggle: () => void;
-  cardRefs: { current: Map<number, HTMLElement> };
-  now: number;
-  timezone: string | undefined;
-}) {
-  const soon = item.buyHour != null && nextOccurrence(item.buyHour, now) - now <= 60 * 60 * 1000;
-  return (
-    <Card
-      ref={(element) => {
-        if (element) cardRefs.current.set(item.id, element);
-        else cardRefs.current.delete(item.id);
-      }}
-      className={`rounded-lg border-border shadow-none ${soon ? "border-l-2 border-l-gold" : ""}`}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="w-full p-3 text-left"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <ItemLabel item={item} />
-          <span className="shrink-0 rounded border border-up/40 bg-up/10 px-2 py-0.5 font-mono text-xs text-up">
-            {Math.round(item.winPct)}%
-          </span>
-        </div>
-        <div className="mt-2 font-mono text-xs tabular-nums">
-          Buy {formatHour(item.buyHour, timezone, now)} · {fmt(item.expectedBuyGp)} gp{" "}
-          <span className="text-muted-foreground">→</span> Sell{" "}
-          {formatHour(item.sellHour, timezone, now)} · {fmt(item.expectedSellGp)} gp
-        </div>
-        <div
-          className={`mt-1 font-mono text-xs tabular-nums ${item.expectedNetGp != null && item.expectedNetGp >= 0 ? "text-up" : "text-down"}`}
-        >
-          {signedGp(item.expectedNetGp)} ({signedPercent(item.expectedNetPct)}) ·{" "}
-          {signedGp(item.perLimit)} per limit
-        </div>
-        <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-          <Record item={item} compact />
-          {expanded ? (
-            <ChevronUp className="h-4 w-4 text-gold" />
-          ) : (
-            <ChevronDown className="h-4 w-4" />
-          )}
-        </div>
-      </button>
-      {expanded && (
-        <Collapsible open>
-          <CollapsibleContent className="border-t border-border p-3">
-            <ItemDetails item={item} timezone={timezone} now={now} />
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </Card>
-  );
-}
-
-function ItemLabel({ item }: { item: TimeArbitrageItem }) {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <img
-        src={iconUrl(item.icon)}
-        alt=""
-        loading="lazy"
-        className="h-7 w-7 shrink-0 object-contain [image-rendering:pixelated]"
-      />
-      <span className="min-w-0 truncate">{item.name}</span>
-      {item.members && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Star
-                className="h-3.5 w-3.5 shrink-0 fill-gold text-gold"
-                aria-label="Members item"
-              />
-            </TooltipTrigger>
-            <TooltipContent>Members item</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )}
-    </span>
-  );
-}
-
-function Record({ item, compact = false }: { item: TimeArbitrageItem; compact?: boolean }) {
-  return (
-    <div className={compact ? "flex items-center gap-2" : "min-w-24"}>
-      <div className="font-mono text-xs tabular-nums text-foreground" title={`${item.wins} wins from ${item.trades} simulated trades`} aria-label={`${item.wins} wins from ${item.trades} simulated trades`}>
-        {item.wins}/{item.trades}
-      </div>
-      <div className="mt-1 flex items-center gap-1.5">
-        <div className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-up"
-            style={{ width: `${Math.min(100, item.winPct)}%` }}
+      <div className="live-filters">
+        <div className="live-field">
+          <label htmlFor="q">Search scanned items</label>
+          <input
+            id="q"
+            className="live-control"
+            placeholder="Item name"
+            value={filters.q}
+            onChange={(e) => setFilters({ ...filters, q: e.target.value })}
           />
         </div>
-        <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-          {Math.round(item.winPct)}%
-        </span>
+        <div className="live-field">
+          <label htmlFor="members">Membership</label>
+          <select
+            id="members"
+            className="live-control"
+            value={filters.members}
+            onChange={(e) =>
+              setFilters({ ...filters, members: e.target.value as Filters["members"] })
+            }
+          >
+            <option value="all">All items</option>
+            <option value="members">Members</option>
+            <option value="f2p">Free-to-play</option>
+          </select>
+        </div>
+        <div className="live-field">
+          <label htmlFor="hold">Minimum hold</label>
+          <select
+            id="hold"
+            className="live-control"
+            value={filters.hold}
+            onChange={(e) => setFilters({ ...filters, hold: Number(e.target.value) })}
+          >
+            <option value="360">6h+</option>
+            <option value="720">12h+</option>
+            <option value="1080">18h+</option>
+            <option value="1440">24h+</option>
+          </select>
+        </div>
+        <div className="live-field">
+          <label htmlFor="roi">Minimum net ROI</label>
+          <input
+            id="roi"
+            type="number"
+            step="0.5"
+            className="live-control"
+            value={filters.roi}
+            onChange={(e) => setFilters({ ...filters, roi: Number(e.target.value) || 0 })}
+          />
+        </div>
+        <div className="live-field">
+          <label htmlFor="volume">Minimum 24h Weird Gloop volume</label>
+          <input
+            id="volume"
+            type="number"
+            step="100"
+            className="live-control"
+            value={filters.volume}
+            onChange={(e) => setFilters({ ...filters, volume: Number(e.target.value) || 0 })}
+          />
+        </div>
+        <div className="live-field">
+          <label htmlFor="sort">Sort items</label>
+          <select
+            id="sort"
+            className="live-control"
+            value={filters.sort}
+            onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
+          >
+            <option value="soonest">Soonest buy window</option>
+            <option value="balanced">Balanced: window + ROI + profit/limit</option>
+            <option value="profit">Highest net GP / item</option>
+            <option value="netLimit">Highest net GP / limit</option>
+            <option value="netroi">Highest net ROI</option>
+            <option value="confidence">Historical confidence</option>
+            <option value="gross">Highest gross GP / item</option>
+            <option value="repeat">Repeat rate</option>
+            <option value="volume">24h history volume</option>
+          </select>
+        </div>
+        <div className="live-foot">
+          <div>
+            {candidates.length
+              ? `Top ${candidates.length} by actual last-hour volume · ${mapped.toLocaleString("en-US")} mapped items · 90-day Weird Gloop patterns + 6h Wiki buy/sell validation`
+              : "Fetching real price data…"}
+            {filters.sort === "balanced"
+              ? " · Equal percentile weight: soonest window, net ROI, net GP / limit"
+              : ""}
+          </div>
+          <div className="live-actions">
+            <span className="live-alert-status">{alertStatus}</span>
+            <button className="live-button" onClick={() => void toggleAlerts()}>
+              {alertsOn ? "Pause entry alerts" : "Enable entry alerts"}
+            </button>
+            <button
+              className="live-button"
+              disabled={status === "loading" || status === "history"}
+              onClick={refresh}
+            >
+              Refresh data
+            </button>
+          </div>
+        </div>
+      </div>
+      {status === "error" && (
+        <div className="live-error">
+          <strong>Real market data could not be loaded.</strong> {errorText} No placeholder values
+          are substituted.
+        </div>
+      )}
+      <div className="live-state">
+        <div>
+          {progress}
+          {failed > 0 ? ` · ${failed} history requests unavailable` : ""}
+        </div>
+        <div>{asOf ? `Latest observed quote ${quoteTime(asOf)}` : ""}</div>
+      </div>
+      {entryWatch.length > 0 && (
+        <div className="live-alerts" role="status">
+          <strong>Entry watch ·</strong>
+          {entryWatch.map((m, i) => (
+            <span className="live-alert-item" key={m.item.id}>
+              {i ? " · " : ""}
+              {m.item.name}: {m.minutes === 0 ? "window open" : `window in ${m.minutes}m`} ·{" "}
+              {gp(m.quote.low)}
+            </span>
+          ))}
+        </div>
+      )}
+      <section className="live-stats">
+        <div className="live-stat">
+          <div className="live-label">Patterns meeting filters</div>
+          <div className="live-value">{status === "ready" ? sortedMatches.length : "—"}</div>
+          <div className="live-hint">90-day patterns · side-aware holdout</div>
+        </div>
+        <div className="live-stat">
+          <div className="live-label">Median holdout net ROI</div>
+          <div className="live-value">{status === "ready" ? pct(medianNetRoi) : "—"}</div>
+          <div className="live-hint">Later-period reference trades · estimated GE tax deducted</div>
+        </div>
+        <div className="live-stat">
+          <div className="live-label">Buy quotes in historical band</div>
+          <div className="live-value">{status === "ready" ? inBand : "—"}</div>
+          <div className="live-hint">
+            Fresh low-side quote · at or below holdout 75th percentile
+          </div>
+        </div>
+        <div className="live-stat">
+          <div className="live-label">History series loaded</div>
+          <div className="live-value">
+            {rows.length} / {candidates.length}
+          </div>
+          <div className="live-hint">Top actual-volume markets</div>
+        </div>
+      </section>
+      <section className="live-feature">
+        <article className="live-card">
+          {featured ? (
+            <>
+              <div className="live-kicker">
+                {status === "ready"
+                  ? "Next matching buy window"
+                  : "Next buy window so far · scan in progress"}
+              </div>
+              <h2>{featured.item.name}</h2>
+              <p className="live-copy">
+                The 90-day price pattern is learned first, then checked against later real buy/sell
+                candles. Past matches are not a forecast.
+              </p>
+              <PriceBoxes row={featured} pattern={featurePattern} nowMs={nowMs} />
+              <div className="live-pills">
+                <span className="live-pill">
+                  {pct(featurePattern?.netRoi)} net ROI · {pct(featurePattern?.roi)} gross
+                </span>
+                {filters.sort === "balanced" && (
+                  <span className="live-pill">Combined score {featured.balancedScore}/100</span>
+                )}
+                <span className="live-pill">
+                  +{gp(featurePattern?.netProfitGp)} net / item{" "}
+                  <small>(gross {gp(featurePattern?.profitGp)})</small>
+                </span>
+                <span className="live-pill">
+                  {featured.pattern.buyLimit
+                    ? `${qty(featured.pattern.buyLimit)} limit · ${gp(featured.pattern.netProfitLimitGp)} net / limit`
+                    : "GE limit unavailable"}
+                </span>
+                <span
+                  className={`live-pill ${featurePattern && featurePattern.riskScore >= 50 ? "risk" : ""}`}
+                >
+                  Confidence floor {featurePattern?.confidenceScore}% · risk{" "}
+                  {featurePattern?.riskScore}/100
+                </span>
+                {featured.pattern.volumeLimitRatio == null ? (
+                  <span className="live-pill">Liquidity proxy unavailable</span>
+                ) : (
+                  <span
+                    className={`live-pill ${featured.pattern.volumeLimitRatio < 1 ? "watch" : ""}`}
+                  >
+                    {featured.pattern.volumeLimitRatio < 1 ? "Thin" : "Active"} ·{" "}
+                    {featured.pattern.volumeLimitRatio.toFixed(1)}× one limit / 24h
+                  </span>
+                )}
+                <span className="live-pill">{featurePattern?.trainingCycles} training matches</span>
+                <span className="live-pill">
+                  {Math.round((featurePattern?.repeat ?? 0) * 100)}% net-positive ·{" "}
+                  {featurePattern?.wins}/{featurePattern?.count}
+                </span>
+                <span className="live-pill">{hours(featurePattern?.holdHours)} pattern window</span>
+              </div>
+              <p className="live-copy">
+                Latest low-side buy reference {gp(featured.quote.low)} · high-side sell reference{" "}
+                {gp(featured.quote.high)}. A quote is only treated as current for 30 minutes.
+              </p>
+            </>
+          ) : (
+            <div className="live-empty">
+              <strong>
+                {status === "ready"
+                  ? "No gross-positive pattern matches these filters."
+                  : "Waiting for the real history scan."}
+              </strong>
+              <p>
+                {status === "ready"
+                  ? "The scanned markets did not show a buy-high to sell-low holdout return above your threshold. No sample prices or estimated signals are inserted."
+                  : "Patterns appear only after actual historical series have been fetched and checked."}
+              </p>
+            </div>
+          )}
+          <div className="live-pills">
+            <span className="live-pill">
+              {status === "ready"
+                ? "90-day Weird Gloop history · 6h pattern windows"
+                : "90-day historical lookback"}
+            </span>
+            <span className="live-pill">UTC cycle times</span>
+          </div>
+        </article>
+        <Chart row={chartRow} />
+      </section>
+      <section>
+        <div className="live-title">
+          <div>
+            <h3>Patterns with buy and sell prices</h3>
+            <p>
+              {filters.sort === "soonest"
+                ? "Sorted by next UTC buy window"
+                : filters.sort === "balanced"
+                  ? "Equal-weight score: next window + net ROI + net GP / limit"
+                  : "Sorted by selected net-market metric"}{" "}
+              · green = buy · amber = sell · net ROI after estimated tax.
+            </p>
+          </div>
+          <span className="live-kicker">{sortedMatches.length} matches</span>
+        </div>
+        {sortedMatches.length ? (
+          <div className="live-patterns">
+            {sortedMatches.map((m) => {
+              const p = m.pattern.pattern!;
+              const ratio = m.pattern.volumeLimitRatio;
+              return (
+                <article className="live-pattern" key={m.item.id}>
+                  <div className="live-phead">
+                    <span>{m.item.name}</span>
+                    <span style={{ color: p.netRoi > 0 ? "#16855D" : "#9B3C36" }}>
+                      {pct(p.netRoi)} net
+                    </span>
+                  </div>
+                  <PriceBoxes row={m} pattern={p} nowMs={nowMs} compact />
+                  <div className="live-meta">
+                    {gp(p.netProfitGp)} net/item · gross {gp(p.profitGp)} ·{" "}
+                    {m.pattern.buyLimit
+                      ? `${qty(m.pattern.buyLimit)} limit / 4h`
+                      : "GE limit unavailable"}{" "}
+                    ·{" "}
+                    {m.pattern.netProfitLimitGp == null
+                      ? "GE limit unavailable"
+                      : `${gp(m.pattern.netProfitLimitGp)} net/limit`}{" "}
+                    ·{" "}
+                    {filters.sort === "balanced" ? `combined score ${m.balancedScore}/100 · ` : ""}
+                    confidence floor {p.confidenceScore}% · risk {p.riskScore}/100 ·{" "}
+                    {ratio == null
+                      ? "volume proxy unavailable"
+                      : `${ratio.toFixed(1)}× one limit in 24h`}{" "}
+                    · {p.count} holdout cycles · {hours(p.holdHours)} window
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="live-empty">
+            <strong>
+              {status === "ready"
+                ? "No qualifying net-positive historical patterns."
+                : "Pattern results will appear after history loads."}
+            </strong>
+            <p>
+              A zero-result scan means no item passed the chosen net ROI, hold, volume, and
+              membership filters.
+            </p>
+          </div>
+        )}
+      </section>
+      <section>
+        <div className="live-title">
+          <div>
+            <h3>Scanned market prices</h3>
+            <p>
+              Latest Wiki quotes plus actual Weird Gloop 24-hour volume; net estimates deduct GE
+              tax.
+            </p>
+          </div>
+          <span className="live-kicker">{sortedVisible.length} markets</span>
+        </div>
+        <div className="live-table-wrap">
+          <table className="live-table">
+            <thead>
+              <tr>
+                {[
+                  "Item / UTC windows",
+                  "Market",
+                  "Current high-side quote",
+                  "Current low-side buy reference",
+                  "Net GP / item",
+                  "GE limit / 4h",
+                  "Net GP / limit",
+                  "24h volume / one limit",
+                  "Net ROI",
+                  "Gross ROI",
+                  "Confidence / risk",
+                  "Repeat",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sortedVisible.slice(0, 80).map((row) => {
+                const p = row.pattern.pattern;
+                const live = liveQuote(row, p, nowMs);
+                const mins = minutesUntilBuy(p?.entryHour ?? null, nowMs);
+                const ratio = row.pattern.volumeLimitRatio;
+                return (
+                  <tr key={row.item.id}>
+                    <td>
+                      {row.item.name}
+                      {p && (
+                        <div className="live-item-times">
+                          <span className="live-time-buy">
+                            BUY {countdown(p.entryHour, nowMs)} · {windowLabel(p.entryHour)}
+                          </span>
+                          <span className="live-time-sell">SELL {windowLabel(p.exitHour)}</span>
+                          <span
+                            className={`live-confirmation ${live.priceAligned ? "good" : "watch"}`}
+                          >
+                            {live.priceStatus}
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                    <td>{row.item.members ? "Members" : "F2P"}</td>
+                    <td>{gp(row.quote.high)}</td>
+                    <td>
+                      {gp(row.quote.low)}
+                      <span className="live-table-small">
+                        {live.quoteAgeMinutes == null
+                          ? "age unknown"
+                          : `${Math.floor(live.quoteAgeMinutes)}m old`}{" "}
+                        · buy-band ceiling {gp(p?.buyZoneMaxGp)}
+                      </span>
+                    </td>
+                    <td>
+                      {p ? (
+                        <>
+                          {" "}
+                          {gp(p.netProfitGp)}
+                          <span className="live-table-small">gross {gp(p.profitGp)}</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>{qty(row.pattern.buyLimit)}</td>
+                    <td>{gp(row.pattern.netProfitLimitGp)}</td>
+                    <td>
+                      {ratio == null ? "—" : `${ratio.toFixed(1)}×`}
+                      <span className="live-table-small">
+                        {Math.round(row.volume24).toLocaleString("en-US")} traded
+                      </span>
+                    </td>
+                    <td style={{ color: p ? (p.netRoi > 0 ? "#16855D" : "#9B3C36") : undefined }}>
+                      {p ? pct(p.netRoi) : "—"}
+                    </td>
+                    <td>{p ? pct(p.roi) : "—"}</td>
+                    <td>{p ? `${p.confidenceScore}% · ${p.riskScore}/100` : "—"}</td>
+                    <td>{p ? `${Math.round(p.repeat * 100)}% · ${p.count}` : "—"}</td>
+                  </tr>
+                );
+              })}
+              {!sortedVisible.length && (
+                <tr>
+                  <td colSpan={12}>
+                    {status === "ready"
+                      ? "No scanned markets match these filters."
+                      : "Real market rows will appear when the source responds."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <div className="live-method">
+        <div>
+          <strong>Method.</strong> Scan the 80 mapped items with the most actual last-hour volume.
+          Weird Gloop’s real 90-day price/volume observations are grouped into UTC 6h windows; the
+          first 70% selects a recurring entry window and a 6–72h pattern horizon. The later period
+          is tested against the overlapping OSRS Wiki 30-day 6h history. Historical confidence is
+          the 95% Wilson lower bound of net-positive holdout trades; risk is 100 minus that score.
+        </div>
+        <div>
+          <strong>Trade and liquidity caveats.</strong> Historical buy references use Wiki average
+          low prices; sell targets use average high prices. A current low-side quote is only marked
+          confirmed when its recorded trade time is within 30 minutes and it is at or below the
+          holdout buy-price 75th percentile. The 24h volume / one GE limit ratio is a historical
+          activity proxy, not live order-book depth. Net GP deducts the official 2% GE tax, rounded
+          down per item and capped at 5,000,000 gp; the current Wiki-exempt item list is excluded.
+          Net per-limit assumes the full published 4-hour buy limit fills, with no slippage or
+          offer-fill guarantee. Browser alerts require permission and this tab to remain open.
+          Sources:{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://api.weirdgloop.org/exchange/history/osrs/last90d"
+          >
+            Weird Gloop history
+          </a>
+          ,{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices"
+          >
+            OSRS Wiki price API
+          </a>
+          , and{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href="https://oldschool.runescape.wiki/w/Grand_Exchange_tax"
+          >
+            GE tax rules
+          </a>
+          .
+        </div>
       </div>
     </div>
   );
-}
-
-function TimePrice({
-  hour,
-  price,
-  timezone,
-  now,
-}: {
-  hour: number | null;
-  price: number | null;
-  timezone: string | undefined;
-  now: number;
-}) {
-  return (
-    <div className="font-mono text-xs tabular-nums">
-      <div>{formatHour(hour, timezone, now)}</div>
-      <div className="text-foreground">{fmt(price)} gp</div>
-    </div>
-  );
-}
-
-function NetTrade({ item }: { item: TimeArbitrageItem }) {
-  const positive = item.expectedNetGp != null && item.expectedNetGp >= 0;
-  return (
-    <div className={`font-mono text-xs tabular-nums ${positive ? "text-up" : "text-down"}`}>
-      <span>{signedGp(item.expectedNetGp)} gp</span>{" "}
-      <span className="ml-1">{signedPercent(item.expectedNetPct)}</span>
-    </div>
-  );
-}
-
-function ItemDetails({
-  item,
-  timezone,
-  now,
-}: {
-  item: TimeArbitrageItem;
-  timezone: string | undefined;
-  now: number;
-}) {
-  const chartData = useMemo(
-    () =>
-      item.hourProfile
-        .map((price, utcHour) => ({
-          utcHour,
-          hour: formatHour(utcHour, timezone, now),
-          price,
-          tag: utcHour === item.buyHour ? "BUY" : utcHour === item.sellHour ? "SELL" : "",
-        }))
-        .sort((a, b) => a.hour.localeCompare(b.hour)),
-    [item.hourProfile, item.buyHour, item.sellHour, timezone, now],
-  );
-  return (
-    <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,2.2fr)_minmax(17rem,1fr)]">
-      <Card className="min-w-0 overflow-hidden rounded-lg border-border shadow-none">
-        <CardHeader className="p-3 pb-0">
-          <CardTitle className="text-sm font-medium">
-            Typical price by hour ({timezone === "UTC" ? "UTC" : "local"})
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="min-w-0 overflow-hidden p-2 pt-1">
-          <div className="w-full overflow-x-auto">
-            <ChartContainer
-              config={chartConfig}
-              className="h-48 min-w-[600px] w-full aspect-auto text-xs lg:h-52"
-            >
-              <BarChart data={chartData} margin={{ top: 24, right: 12, bottom: 0, left: 0 }}>
-                <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="hour"
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }}
-                />
-                <YAxis
-                  width={48}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }}
-                  tickFormatter={(value: number) => fmt(value, true)}
-                />
-                <ChartTooltip
-                  cursor={false}
-                  content={
-                    <ChartTooltipContent
-                      labelFormatter={(label) => String(label)}
-                      formatter={(value) => (
-                        <span className="font-mono">{fmt(Number(value))} gp</span>
-                      )}
-                    />
-                  }
-                />
-                <Bar dataKey="price" radius={[2, 2, 0, 0]}>
-                  {chartData.map((point) => (
-                    <Cell
-                      key={point.utcHour}
-                      fill={
-                        point.utcHour === item.buyHour
-                          ? "var(--up)"
-                          : point.utcHour === item.sellHour
-                            ? "var(--gold)"
-                            : "var(--muted-foreground)"
-                      }
-                      fillOpacity={
-                        point.utcHour === item.buyHour || point.utcHour === item.sellHour ? 1 : 0.45
-                      }
-                    />
-                  ))}
-                  <LabelList dataKey="tag" position="top" content={<HourTagLabel />} />
-                </Bar>
-              </BarChart>
-            </ChartContainer>
-          </div>
-        </CardContent>
-      </Card>
-      <Card className="rounded-lg border-border shadow-none">
-        <CardContent className="space-y-1.5 p-3">
-          <DetailLine label="Historical sample" value={`${item.trades} simulated trades`} />
-          <DetailLine label="Average historical net ROI" value={signedPercent(item.avgNetPct)} />
-          <DetailLine label="Average losing trade" value={item.averageLossPct == null ? "No losing trades" : signedPercent(item.averageLossPct)} negative />
-          <DetailLine label="Worst trade" value={`${signedPercent(item.worstNetPct)}`} negative />
-          <DetailLine label="Lost >5%" value={`${item.lostOver5Count} of ${item.trades}`} />
-          <DetailLine label="Buy limit" value={fmt(item.buyLimit)} />
-          <div>
-            <div className="mb-1.5 text-xs text-muted-foreground">Last 14 days</div>
-            <div className="flex flex-wrap gap-1" aria-label="Last 14 days backtest results">
-              {item.last14.map((status, index) => (
-                <span
-                  key={`${item.id}-${index}`}
-                  title={status === "none" ? "No trade" : status}
-                  className={`h-3 w-3 rounded-sm ${
-                    status === "win" ? "bg-up" : status === "loss" ? "bg-down" : "bg-muted"
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-          <Button
-            asChild
-            variant="outline"
-            className="mt-1 h-9 w-full border-gold text-gold hover:bg-gold/10 hover:text-gold"
-          >
-            <Link
-              to="/item/$slug"
-              params={{ slug: slugify(item.name) }}
-              className="inline-flex items-center justify-center gap-2"
-            >
-              Open item page <ExternalLink className="h-3.5 w-3.5" />
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
-function HourTagLabel({ x, y, value }: { x?: number; y?: number; value?: string }) {
-  if (!value || x == null || y == null) return null;
-  const buy = value === "BUY";
-  return (
-    <text
-      x={x}
-      y={y - 4}
-      textAnchor="middle"
-      fill={buy ? "var(--up)" : "var(--gold)"}
-      fontSize={10}
-      fontWeight={700}
-    >
-      {value}
-    </text>
-  );
-}
-
-function DetailLine({
-  label,
-  value,
-  negative = false,
-}: {
-  label: string;
-  value: string;
-  negative?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-1.5 last:border-0">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className={`font-mono text-xs tabular-nums ${negative ? "text-down" : ""}`}>
-        {value}
-      </span>
-    </div>
-  );
-}
-
-function nextOccurrence(hourUtc: number, now: number) {
-  if (!now) return Number.MAX_SAFE_INTEGER;
-  const date = new Date(now);
-  date.setUTCHours(hourUtc, 0, 0, 0);
-  if (date.getTime() <= now) date.setUTCDate(date.getUTCDate() + 1);
-  return date.getTime();
-}
-
-function formatHour(hourUtc: number | null, timezone: string | undefined, now: number) {
-  return formatTimeArbitrageHour(hourUtc, now, timezone);
-}
-
-function formatEventTime(timestamp: number, timezone?: string) {
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    ...(timezone ? { timeZone: timezone } : {}),
-  }).format(timestamp);
-}
-
-function formatPlanDate(timestamp: number, timezone?: string) {
-  return new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    ...(timezone ? { timeZone: timezone } : {}),
-  })
-    .format(timestamp)
-    .replace(",", "");
-}
-
-function formatAge(now: number, at: number) {
-  if (!now) return "just now";
-  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes === 1) return "1 min ago";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} h ago`;
-}
-
-function countdown(milliseconds: number) {
-  const minutes = Math.max(0, Math.floor(milliseconds / 60_000));
-  if (minutes < 60) return `in ${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return remainder ? `in ${hours} h ${remainder} min` : `in ${hours} h`;
-}
-
-function signedPercent(value: number | null) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value > 0 ? "+" : ""}${value.toFixed(1)}%`;
-}
-
-function signedGp(value: number | null) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value > 0 ? "+" : ""}${fmt(value)}`;
-}
-
-function formatVolume(volume: number) {
-  return fmt(volume, true).toUpperCase();
 }
