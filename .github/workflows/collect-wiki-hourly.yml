@@ -1,0 +1,30 @@
+name: Collect hourly Wiki prices
+
+on:
+  schedule:
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check cron configuration
+        env:
+          APP_URL: ${{ secrets.GPILOT_APP_URL }}
+          CRON_SECRET: ${{ secrets.LOVABLE_CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set GPILOT_APP_URL and LOVABLE_CRON_SECRET repository secrets."
+            exit 1
+          fi
+      - name: Collect the latest completed hour
+        env:
+          APP_URL: ${{ secrets.GPILOT_APP_URL }}
+          CRON_SECRET: ${{ secrets.LOVABLE_CRON_SECRET }}
+        run: |
+          curl --fail --silent --show-error --retry 2 \
+            --request POST "$APP_URL/api/cron/collect-wiki-hourly" \
+            --header "Authorization: Bearer $CRON_SECRET"

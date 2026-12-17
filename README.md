@@ -21,6 +21,18 @@ npm i
 npm run dev
 ```
 
+## Historical Wiki price storage
+
+Apply the SQL migration in `supabase/migrations` to the connected Supabase project. The hourly collector is exposed as an authenticated `POST /api/cron/collect-wiki-hourly`; the GitHub Actions schedule calls it at minute 5 of every hour. Configure repository secrets `GPILOT_APP_URL` (the deployed site URL) and `LOVABLE_CRON_SECRET` (matching the server environment). The endpoint uses the server-only Supabase service-role client.
+
+Run the one-time Wiki history backfill after migrating, from an environment with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` configured:
+
+```sh
+bun run backfill:wiki-history
+```
+
+The backfill includes items passing the current time-arbitrage prefilter and spaces Wiki requests at least one second apart. Rows store their `1h` or `6h` resolution separately because observations at the same item and hour can otherwise collide.
+
 ## Built with
 
 - TanStack Start

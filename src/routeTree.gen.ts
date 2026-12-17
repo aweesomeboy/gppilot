@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as RecipesRouteImport } from './routes/recipes'
 import { Route as TimeArbitrageRouteImport } from './routes/time-arbitrage'
 import { Route as ItemSlugRouteImport } from './routes/item.$slug'
+import { Route as ApiCronCollectWikiHourlyRouteImport } from './routes/api/cron/collect-wiki-hourly'
 import { Route as ApiPublicAlchRouteImport } from './routes/api/public/alch'
 import { Route as ApiPublicAlertsRouteImport } from './routes/api/public/alerts'
 import { Route as ApiPublicFlipsRouteImport } from './routes/api/public/flips'
@@ -40,6 +41,12 @@ const ItemSlugRoute = ItemSlugRouteImport.update({
   path: '/item/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCronCollectWikiHourlyRoute =
+  ApiCronCollectWikiHourlyRouteImport.update({
+    id: '/api/cron/collect-wiki-hourly',
+    path: '/api/cron/collect-wiki-hourly',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicAlchRoute = ApiPublicAlchRouteImport.update({
   id: '/api/public/alch',
   path: '/api/public/alch',
@@ -76,6 +83,7 @@ export interface FileRoutesByFullPath {
   '/recipes': typeof RecipesRoute
   '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/cron/collect-wiki-hourly': typeof ApiCronCollectWikiHourlyRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
@@ -88,6 +96,7 @@ export interface FileRoutesByTo {
   '/recipes': typeof RecipesRoute
   '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/cron/collect-wiki-hourly': typeof ApiCronCollectWikiHourlyRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
@@ -101,6 +110,7 @@ export interface FileRoutesById {
   '/recipes': typeof RecipesRoute
   '/time-arbitrage': typeof TimeArbitrageRoute
   '/item/$slug': typeof ItemSlugRoute
+  '/api/cron/collect-wiki-hourly': typeof ApiCronCollectWikiHourlyRoute
   '/api/public/alch': typeof ApiPublicAlchRoute
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
@@ -115,6 +125,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/time-arbitrage'
     | '/item/$slug'
+    | '/api/cron/collect-wiki-hourly'
     | '/api/public/alch'
     | '/api/public/alerts'
     | '/api/public/flips'
@@ -127,6 +138,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/time-arbitrage'
     | '/item/$slug'
+    | '/api/cron/collect-wiki-hourly'
     | '/api/public/alch'
     | '/api/public/alerts'
     | '/api/public/flips'
@@ -139,6 +151,7 @@ export interface FileRouteTypes {
     | '/recipes'
     | '/time-arbitrage'
     | '/item/$slug'
+    | '/api/cron/collect-wiki-hourly'
     | '/api/public/alch'
     | '/api/public/alerts'
     | '/api/public/flips'
@@ -152,6 +165,7 @@ export interface RootRouteChildren {
   RecipesRoute: typeof RecipesRoute
   TimeArbitrageRoute: typeof TimeArbitrageRoute
   ItemSlugRoute: typeof ItemSlugRoute
+  ApiCronCollectWikiHourlyRoute: typeof ApiCronCollectWikiHourlyRoute
   ApiPublicAlchRoute: typeof ApiPublicAlchRoute
   ApiPublicAlertsRoute: typeof ApiPublicAlertsRoute
   ApiPublicFlipsRoute: typeof ApiPublicFlipsRoute
@@ -188,6 +202,13 @@ declare module '@tanstack/react-router' {
       path: '/item/$slug'
       fullPath: '/item/$slug'
       preLoaderRoute: typeof ItemSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/collect-wiki-hourly': {
+      id: '/api/cron/collect-wiki-hourly'
+      path: '/api/cron/collect-wiki-hourly'
+      fullPath: '/api/cron/collect-wiki-hourly'
+      preLoaderRoute: typeof ApiCronCollectWikiHourlyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/alch': {
@@ -240,6 +261,7 @@ const rootRouteChildren: RootRouteChildren = {
   RecipesRoute: RecipesRoute,
   TimeArbitrageRoute: TimeArbitrageRoute,
   ItemSlugRoute: ItemSlugRoute,
+  ApiCronCollectWikiHourlyRoute: ApiCronCollectWikiHourlyRoute,
   ApiPublicAlchRoute: ApiPublicAlchRoute,
   ApiPublicAlertsRoute: ApiPublicAlertsRoute,
   ApiPublicFlipsRoute: ApiPublicFlipsRoute,

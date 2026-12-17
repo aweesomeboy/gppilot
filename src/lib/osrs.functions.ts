@@ -71,6 +71,10 @@ async function getJson(path: string) {
   return r.json();
 }
 
+export async function getWikiHourlyPrices() {
+  return getJson("/1h");
+}
+
 export const getMarket = createServerFn({ method: "GET" }).handler(async () => {
   if (cache && Date.now() - cache.at < 60_000) return cache;
   const mappingQuery: Promise<WikiMappingItem[]> = mappingCache
