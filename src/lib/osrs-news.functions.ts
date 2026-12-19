@@ -1,5 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { parseOsrsGameUpdates, type OsrsGameUpdate } from "./osrs-news";
+import {
+  parseOsrsGameUpdates,
+  parseOsrsNewsDescription,
+  type OsrsGameUpdate,
+} from "./osrs-news";
 
 const NEWS_ARCHIVE = "https://secure.runescape.com/m=news/archive";
 const NEWS_URL = "https://secure.runescape.com/m=news/archive?oldschool=1";
@@ -16,7 +20,28 @@ async function fetchMonth(year: number, month: number) {
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error(`Official OSRS news archive returned ${response.status}.`);
-  return parseOsrsGameUpdates(await response.text());
+  const html = new TextDecoder("utf-8").decode(await response.arrayBuffer());
+  const updates = parseOsrsGameUpdates(html);
+
+  return Promise.all(
+    updates.map(async (update) => {
+      if (update.summary && !update.summary.includes("\uFFFD") && update.summary.length >= 80) {
+        return update;
+      }
+      try {
+        const detailResponse = await fetch(update.url, {
+          headers: { "User-Agent": USER_AGENT },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!detailResponse.ok) return update;
+        const detailHtml = new TextDecoder("utf-8").decode(await detailResponse.arrayBuffer());
+        const summary = parseOsrsNewsDescription(detailHtml);
+        return summary ? { ...update, summary } : update;
+      } catch {
+        return update;
+      }
+    }),
+  );
 }
 
 export const getOsrsGameUpdates = createServerFn({ method: "GET" }).handler(async () => {
