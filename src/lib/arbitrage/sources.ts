@@ -1,6 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { bucketGloop, TOP_N, volume24, type GloopPoint, type WikiCandle } from "./pattern";
+import {
+  bucketGloop,
+  TOP_N,
+  volume24,
+  type GloopPoint,
+  type LongRangeHistory,
+  type WikiCandle,
+} from "./pattern";
 
 export const WIKI = "https://prices.runescape.wiki/api/v2/osrs";
 const UA = { "User-Agent": "GpPilot OSRS market alerts" };
@@ -30,6 +37,7 @@ const timeseriesCache = new Map<
   number,
   { at: number; value: { data: WikiCandle[]; timestep: number } }
 >();
+const longRangeCache = new Map<string, { at: number; value: LongRangeHistory }>();
 const gloopCache = new Map<number, { at: number; value: GloopPoint[] }>();
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -244,4 +252,60 @@ export const getArbitrageHistories = createServerFn({ method: "POST" })
         }
       }),
     );
+  });
+
+export const getArbitrageLongHistory = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z
+      .object({
+        id: z.number().int().positive(),
+        lookback: z.enum(["6m", "1y"]),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data }) => {
+    const key = `${data.id}:${data.lookback}`;
+    const cached = longRangeCache.get(key);
+    if (cached && Date.now() - cached.at < 3600000) return cached.value;
+
+    const raw = asRecord(await wiki(`/timeseries?id=${data.id}&lookback=${data.lookback}`));
+    const rawData = raw?.["data"];
+    const timestep = raw?.["timestep"];
+    if (
+      !Array.isArray(rawData) ||
+      !isFiniteNumber(timestep) ||
+      timestep <= 0 ||
+      !Number.isSafeInteger(timestep)
+    )
+      throw new Error(`OSRS Wiki returned invalid ${data.lookback} history for item ${data.id}.`);
+
+    const observations = new Map<number, number>();
+    for (const candle of rawData) {
+      const parsed = asRecord(candle);
+      if (
+        !parsed ||
+        !isFiniteNumber(parsed["timestamp"]) ||
+        parsed["timestamp"] <= 0 ||
+        !isFiniteNumber(parsed["avgHighPrice"]) ||
+        !isFiniteNumber(parsed["avgLowPrice"]) ||
+        parsed["avgHighPrice"] <= 0 ||
+        parsed["avgLowPrice"] <= 0
+      )
+        continue;
+      observations.set(parsed["timestamp"], (parsed["avgHighPrice"] + parsed["avgLowPrice"]) / 2);
+    }
+
+    const history: LongRangeHistory = {
+      id: data.id,
+      lookback: data.lookback,
+      timestep,
+      data: [...observations.entries()]
+        .map(([timestamp, price]) => ({ timestamp, price }))
+        .sort((a, b) => a.timestamp - b.timestamp),
+    };
+    if (!history.data.length)
+      throw new Error(`OSRS Wiki returned no usable ${data.lookback} history for item ${data.id}.`);
+
+    longRangeCache.set(key, { at: Date.now(), value: history });
+    return history;
   });

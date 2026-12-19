@@ -9,6 +9,7 @@ import {
   opportunityQualityScore,
   percentileRank,
   quantile,
+  summarizeLongRangeRegime,
   volume24,
   walkForwardCycles,
   wilsonLower,
@@ -69,6 +70,42 @@ describe("arbitrage pattern maths", () => {
         { id: 1, price: 1, volume: -5, timestamp: last },
       ]),
     ).toBe(30);
+  });
+  it("summarizes coarse long-range history using timestamps and its returned timestep", () => {
+    const day = 86400;
+    const history = {
+      timestep: day,
+      data: Array.from({ length: 180 }, (_, i) => ({
+        timestamp: 1_700_000_000 + i * day,
+        price: i < 30 ? 100 : i < 120 ? 125 : i < 150 ? 150 : 200,
+      })),
+    };
+
+    expect(summarizeLongRangeRegime(history)).toMatchObject({
+      observationCount: 180,
+      coverageDays: 180,
+      timestep: day,
+      firstPeriodMedian: 100,
+      previousPeriodMedian: 150,
+      recentPeriodMedian: 200,
+      periodChangePct: 100,
+      recentChangePct: (200 / 150 - 1) * 100,
+    });
+  });
+  it("keeps long-range changes unknown when time windows have too few observations", () => {
+    const day = 86400;
+    const summary = summarizeLongRangeRegime({
+      timestep: day,
+      data: [
+        { timestamp: 1_700_000_000, price: 100 },
+        { timestamp: 1_700_000_000 + day, price: 100 },
+        { timestamp: 1_700_000_000 + 100 * day, price: 200 },
+        { timestamp: 1_700_000_000 + 101 * day, price: 200 },
+      ],
+    });
+
+    expect(summary.periodChangePct).toBeNull();
+    expect(summary.recentChangePct).toBeNull();
   });
   it("finds and validates a recurring pattern", () => {
     const history = {

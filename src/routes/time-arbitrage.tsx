@@ -1,8 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlipstoneShell } from "@/components/flipstone/FlipstoneShell";
-import { getArbitrageUniverse, getArbitrageHistories } from "@/lib/arbitrage/sources";
+import {
+  getArbitrageUniverse,
+  getArbitrageHistories,
+  getArbitrageLongHistory,
+} from "@/lib/arbitrage/sources";
+import { parseMinimumFilter } from "@/lib/arbitrage/filters";
 import {
   enrichPattern,
   findPattern,
@@ -11,31 +16,23 @@ import {
   minutesUntilBuy,
   opportunityQualityScore,
   percentileRank,
+  summarizeLongRangeRegime,
   TOP_N,
-  walkForwardCycles,
   type ArbitragePattern,
   type GloopPoint,
+  type LongRangeHistory,
+  type LongRangeLookback,
   type WikiCandle,
 } from "@/lib/arbitrage/pattern";
 import { countdown, gp, hours, pct, qty, quoteTime, windowLabel } from "@/lib/arbitrage/format";
 import { getOsrsGameUpdates } from "@/lib/osrs-news.functions";
 import type { OsrsGameUpdate } from "@/lib/osrs-news";
 import {
-  addPaperFill,
-  createPaperTrade,
   DEFAULT_TRADING_PROFILE,
   isStrategyHoldAllowed,
-  parsePaperTrades,
   parseTradingProfile,
-  paperTradeTotals,
   sizePosition,
-  simulatePortfolioBacktest,
   TRADING_PROFILE_KEY,
-  PAPER_JOURNAL_KEY,
-  updatePaperOffer,
-  type PaperFill,
-  type PaperTrade,
-  type StrategyCycle,
   type TradingProfile,
 } from "@/lib/arbitrage/strategy";
 
@@ -79,9 +76,10 @@ type Filters = {
   members: "all" | "members" | "f2p";
   netLimit: number;
   roi: string;
-  volume: number;
+  volume: string;
   sort: string;
 };
+type NumericProfileField = Exclude<keyof TradingProfile, "mode">;
 
 export const Route = createFileRoute("/time-arbitrage")({
   head: () => ({
@@ -252,164 +250,132 @@ function Chart({ row, updates = [] }: { row: Row | undefined; updates?: OsrsGame
   );
 }
 
-function PaperTradeCard({
-  trade,
-  onChange,
-  onRemove,
-}: {
-  trade: PaperTrade;
-  onChange: (trade: PaperTrade) => void;
-  onRemove: () => void;
-}) {
+function observationInterval(seconds: number) {
+  const days = seconds / 86400;
+  if (Number.isInteger(days) && days >= 1) return `${days}d`;
+  const hours = seconds / 3600;
+  return `${Number(hours.toFixed(2))}h`;
+}
+
+function LongRangeContext({ row }: { row: Row | undefined }) {
+  const [lookback, setLookback] = useState<LongRangeLookback>("6m");
+  const [history, setHistory] = useState<LongRangeHistory | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const totals = paperTradeTotals(trade);
-  const submitFill = (event: FormEvent<HTMLFormElement>, side: PaperFill["side"]) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  const requestId = useRef(0);
+  const itemId = row?.item.id;
+  const selectedHistory =
+    history && history.id === itemId && history.lookback === lookback ? history : null;
+  const summary = selectedHistory ? summarizeLongRangeRegime(selectedHistory) : null;
+
+  useEffect(() => {
+    requestId.current++;
+    setHistory(null);
+    setError("");
+    setLoading(false);
+  }, [itemId]);
+
+  const loadHistory = async () => {
+    if (itemId == null) return;
+    const request = ++requestId.current;
+    setLoading(true);
+    setError("");
     try {
-      onChange(
-        addPaperFill(trade, {
-          side,
-          price: Number(form.get("price")),
-          quantity: Number(form.get("quantity")),
-          at: Date.now(),
-        }),
-      );
-      setError("");
-      event.currentTarget.reset();
+      const result = await getArbitrageLongHistory({ data: { id: itemId, lookback } });
+      if (request === requestId.current) setHistory(result);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not record paper fill.");
+      if (request === requestId.current)
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : `Could not load ${lookback} history for ${row?.item.name ?? "this item"}.`,
+        );
+    } finally {
+      if (request === requestId.current) setLoading(false);
     }
   };
-  const placeOffer = (event: FormEvent<HTMLFormElement>, side: PaperFill["side"]) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    try {
-      onChange(
-        updatePaperOffer(
-          trade,
-          side,
-          Number(form.get("price")),
-          Number(form.get("quantity")),
-          Date.now(),
-        ),
-      );
-      setError("");
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not update paper offer.");
-    }
-  };
-  const age = (placedAt: number | null) =>
-    placedAt == null
-      ? "not placed"
-      : `${Math.max(0, Math.floor((Date.now() - placedAt) / 60_000))}m queue age`;
 
   return (
-    <article className="live-paper-trade">
-      <div className="live-phead">
-        <span>{trade.itemName}</span>
-        <button className="live-button" type="button" onClick={onRemove}>
-          Remove
-        </button>
-      </div>
-      <div className="live-meta">
-        Signal captured {quoteTime(trade.capturedAt / 1000, "Europe/Ljubljana")} · {trade.mode} ·{" "}
-        {pct(trade.signal.netRoi)} estimated net ROI · observed history is not a fill guarantee
-      </div>
-      <div className="live-paper-grid">
-        {(["buy", "sell"] as const).map((side) => {
-          const offer = side === "buy" ? trade.buyOffer : trade.sellOffer;
-          const filled = totals[side === "buy" ? "buyQuantity" : "sellQuantity"];
-          return (
-            <div className="live-paper-side" key={side}>
-              <strong>{side === "buy" ? "Buy offer" : "Sell offer"}</strong>
-              <div>
-                {gp(offer.price)} · {qty(offer.quantity)} planned · {filled} filled
-              </div>
-              <small>{age(offer.placedAt)}</small>
-              <form
-                key={`offer-${side}-${offer.price}-${offer.quantity}-${offer.placedAt ?? "none"}`}
-                onSubmit={(event) => placeOffer(event, side)}
-              >
-                <input
-                  aria-label={`${trade.itemName} ${side} offer price`}
-                  name="price"
-                  type="number"
-                  min="1"
-                  step="1"
-                  defaultValue={offer.price}
-                  required
-                />
-                <input
-                  aria-label={`${trade.itemName} ${side} offer quantity`}
-                  name="quantity"
-                  type="number"
-                  min={filled || 1}
-                  max={side === "sell" ? totals.buyQuantity : undefined}
-                  step="1"
-                  defaultValue={offer.quantity}
-                  required
-                />
-                <button
-                  className="live-button"
-                  type="submit"
-                  disabled={side === "sell" && totals.buyQuantity === 0}
-                >
-                  Place / replace
-                </button>
-              </form>
-              <form
-                key={`fill-${side}-${offer.price}`}
-                onSubmit={(event) => submitFill(event, side)}
-              >
-                <input
-                  aria-label={`${trade.itemName} ${side} fill price`}
-                  name="price"
-                  type="number"
-                  min="1"
-                  step="1"
-                  defaultValue={offer.price}
-                  required
-                />
-                <input
-                  aria-label={`${trade.itemName} ${side} fill quantity`}
-                  name="quantity"
-                  type="number"
-                  min="1"
-                  max={
-                    side === "sell"
-                      ? Math.max(0, totals.buyQuantity - totals.sellQuantity)
-                      : undefined
-                  }
-                  step="1"
-                  defaultValue="1"
-                  required
-                />
-                <button
-                  className="live-button"
-                  type="submit"
-                  disabled={side === "sell" && totals.buyQuantity === totals.sellQuantity}
-                >
-                  Record manual fill
-                </button>
-              </form>
-            </div>
-          );
-        })}
-      </div>
-      <div className="live-meta">
-        Recorded net: {totals.realizedNetGp == null ? "unknown" : `${gp(totals.realizedNetGp)} gp`}{" "}
-        · open quantity {totals.openQuantity} · buy-limit reset{" "}
-        {totals.buyLimitResetAt == null
-          ? "unknown until first buy fill"
-          : quoteTime(totals.buyLimitResetAt / 1000, "Europe/Ljubljana")}
-      </div>
-      {trade.fills.length > 0 && (
-        <div className="live-meta">
-          {trade.fills.length} manually recorded fill(s); each sell fill deducts estimated GE tax.
+    <article className="live-card live-longrange">
+      <div className="live-title">
+        <div>
+          <h3>Long-range market context</h3>
+          <p>
+            Optional Wiki history for the selected market. It describes broad price regimes only and
+            does not change opportunity ranking.
+          </p>
         </div>
+        <div className="live-actions">
+          <label className="live-longrange-select" htmlFor="long-range-lookback">
+            Range
+            <select
+              id="long-range-lookback"
+              className="live-control"
+              value={lookback}
+              onChange={(event) => {
+                if (event.target.value === "6m" || event.target.value === "1y")
+                  setLookback(event.target.value);
+              }}
+            >
+              <option value="6m">6 months</option>
+              <option value="1y">1 year</option>
+            </select>
+          </label>
+          <button
+            className="live-button"
+            type="button"
+            disabled={itemId == null || loading}
+            onClick={() => void loadHistory()}
+          >
+            {loading ? "Loading…" : `Load ${lookback}`}
+          </button>
+        </div>
+      </div>
+      {itemId == null && (
+        <p className="live-meta">Select a scanned market to load its longer-range history.</p>
       )}
-      {error && <p className="live-error">{error}</p>}
+      {loading && (
+        <p className="live-meta" role="status">
+          Loading {lookback} Wiki price history for {row?.item.name}…
+        </p>
+      )}
+      {error && (
+        <p className="live-error" role="alert">
+          {error}
+        </p>
+      )}
+      {selectedHistory && summary && (
+        <>
+          <div className="live-longrange-grid">
+            <div className="live-stat">
+              <div className="live-label">First 30d vs latest 30d median</div>
+              <div className="live-value">{pct(summary.periodChangePct)}</div>
+              <div className="live-hint">Broad change over the selected lookback</div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Recent 30d vs preceding 30d</div>
+              <div className="live-value">{pct(summary.recentChangePct)}</div>
+              <div className="live-hint">
+                Recent regime shift; unavailable when samples are sparse
+              </div>
+            </div>
+            <div className="live-stat">
+              <div className="live-label">Recent 30d median</div>
+              <div className="live-value">{gp(summary.recentPeriodMedian)}</div>
+              <div className="live-hint">
+                {summary.observationCount.toLocaleString("en-US")} observations ·{" "}
+                {Math.round(summary.coverageDays)}d coverage ·{" "}
+                {observationInterval(summary.timestep)} per observation
+              </div>
+            </div>
+          </div>
+          <p className="live-meta">
+            Prices are averages of observed Wiki high/low candles. Resolution is the API’s returned
+            {` ${observationInterval(summary.timestep)}`} interval; missing periods stay unknown.
+            This is historical context, not a forecast or fill estimate.
+          </p>
+        </>
+      )}
     </article>
   );
 }
@@ -420,7 +386,7 @@ function TimeArbitrageView() {
     members: "all",
     netLimit: 0,
     roi: "0",
-    volume: 1000,
+    volume: "1000",
     sort: "strategy",
   });
   const [status, setStatus] = useState<"loading" | "history" | "ready" | "error">("loading");
@@ -438,14 +404,11 @@ function TimeArbitrageView() {
   const [maxItems, setMaxItems] = useState(TOP_N);
   const [timeZone, setTimeZone] = useState("UTC");
   const [profile, setProfile] = useState<TradingProfile>(DEFAULT_TRADING_PROFILE);
+  const [profileDraft, setProfileDraft] = useState<Partial<Record<NumericProfileField, string>>>(
+    {},
+  );
   const [profileReady, setProfileReady] = useState(false);
   const [profileError, setProfileError] = useState("");
-  const [paperTrades, setPaperTrades] = useState<PaperTrade[]>([]);
-  const [paperReady, setPaperReady] = useState(false);
-  const [paperError, setPaperError] = useState("");
-  const [backtest, setBacktest] = useState<ReturnType<typeof simulatePortfolioBacktest>>(null);
-  const [backtestInfo, setBacktestInfo] = useState("");
-  const [backtestRunning, setBacktestRunning] = useState(false);
   const gameNews = useQuery({
     queryKey: ["official-osrs-game-updates"],
     queryFn: () => getOsrsGameUpdates(),
@@ -465,25 +428,20 @@ function TimeArbitrageView() {
   useEffect(() => {
     try {
       const savedProfile = parseTradingProfile(localStorage.getItem(TRADING_PROFILE_KEY));
-      const savedTrades = parsePaperTrades(localStorage.getItem(PAPER_JOURNAL_KEY));
       if (savedProfile == null)
         setProfileError("Saved trading profile is invalid; update the fields to replace it.");
-      else setProfile(savedProfile);
-      if (savedTrades == null)
-        setPaperError(
-          "Saved paper journal is invalid; remove invalid local data before continuing.",
-        );
-      else setPaperTrades(savedTrades);
+      else {
+        setProfile(savedProfile);
+        setProfileDraft({});
+      }
     } catch (error) {
       setProfileError(
         error instanceof Error
           ? `Browser storage unavailable: ${error.message}`
           : "Browser storage unavailable.",
       );
-      setPaperError("Browser storage unavailable; paper entries cannot be saved.");
     } finally {
       setProfileReady(true);
-      setPaperReady(true);
     }
   }, []);
 
@@ -504,19 +462,6 @@ function TimeArbitrageView() {
       );
     }
   }, [profile, profileReady, profileError]);
-
-  useEffect(() => {
-    if (!paperReady || paperError) return;
-    try {
-      localStorage.setItem(PAPER_JOURNAL_KEY, JSON.stringify(paperTrades));
-    } catch (error) {
-      setPaperError(
-        error instanceof Error
-          ? `Could not save paper journal: ${error.message}`
-          : "Could not save paper journal.",
-      );
-    }
-  }, [paperTrades, paperReady, paperError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -593,25 +538,32 @@ function TimeArbitrageView() {
     [rows],
   );
 
-  const visible = useMemo(
-    () =>
-      computed.filter((row) => {
-        if (filters.members === "members" && !row.item.members) return false;
-        if (filters.members === "f2p" && row.item.members !== false) return false;
-        if (!row.item.name.toLowerCase().includes(filters.q.trim().toLowerCase())) return false;
-        return row.volume24 >= filters.volume;
-      }),
-    [computed, filters],
-  );
+  const roiFilter = parseMinimumFilter(filters.roi, "Minimum net ROI");
+  const volumeFilter = parseMinimumFilter(filters.volume, "Minimum 24h volume", true);
+  const visible = useMemo(() => {
+    if (roiFilter.error || volumeFilter.error || volumeFilter.value == null) return [];
+    return computed.filter((row) => {
+      if (filters.members === "members" && !row.item.members) return false;
+      if (filters.members === "f2p" && row.item.members !== false) return false;
+      if (!row.item.name.toLowerCase().includes(filters.q.trim().toLowerCase())) return false;
+      return row.volume24 >= volumeFilter.value;
+    });
+  }, [
+    computed,
+    filters.members,
+    filters.q,
+    roiFilter.error,
+    volumeFilter.error,
+    volumeFilter.value,
+  ]);
   const matches = useMemo<MatchRow[]>(
     () =>
       visible
         .filter((row) => {
           const pattern = row.pattern.pattern;
-          if (!pattern) return false;
-          const minimumRoi = filters.roi.trim() === "" ? 0 : Number(filters.roi);
+          if (!pattern || roiFilter.value == null) return false;
           return (
-            (!Number.isFinite(minimumRoi) || pattern.netRoi >= minimumRoi) &&
+            pattern.netRoi >= roiFilter.value &&
             (filters.netLimit === 0 ||
               (row.pattern.netProfitLimitGp != null &&
                 row.pattern.netProfitLimitGp >= filters.netLimit))
@@ -625,7 +577,7 @@ function TimeArbitrageView() {
             minutes: minutesUntilBuy(pattern.entryHour, nowMs),
           };
         }),
-    [visible, filters.roi, filters.netLimit, nowMs],
+    [visible, roiFilter.value, filters.netLimit, nowMs],
   );
 
   const rankedMatches = useMemo<RankedMatch[]>(() => {
@@ -803,103 +755,45 @@ function TimeArbitrageView() {
 
   const featurePattern = featured?.pattern.pattern ?? null;
   const gameUpdates = gameNews.data?.updates ?? [];
-  const paperTotals = paperTrades.map(paperTradeTotals);
-  const paperRealized = paperTotals.reduce((sum, totals) => sum + (totals.realizedNetGp ?? 0), 0);
 
   const setProfileField = <K extends keyof TradingProfile>(field: K, value: TradingProfile[K]) => {
     setProfileError("");
     setProfile((current) => ({ ...current, [field]: value }));
   };
 
-  const addPaperSignal = (match: RankedMatch) => {
-    const pattern = match.pattern.pattern!;
-    const trade = createPaperTrade({
-      itemId: match.item.id,
-      itemName: match.item.name,
-      mode: profile.mode,
-      signal: {
-        buyGp: pattern.buyGp,
-        sellGp: pattern.sellGp,
-        netGp: pattern.netProfitGp,
-        netRoi: pattern.netRoi,
-        holdHours: pattern.holdHours,
-        confidence: pattern.confidenceScore,
-        buyLimit: match.pattern.buyLimit ?? null,
-      },
-    });
-    setPaperTrades((current) => [trade, ...current]);
+  const updateNumericProfileField = (field: NumericProfileField, raw: string) => {
+    setProfileDraft((current) => ({ ...current, [field]: raw }));
+    if (raw.trim() === "") return;
+    const parsed = parseTradingProfile(JSON.stringify({ ...profile, [field]: Number(raw) }));
+    if (parsed) {
+      setProfile(parsed);
+      setProfileError("");
+    }
   };
 
-  const updatePaperTrade = (trade: PaperTrade) =>
-    setPaperTrades((current) => current.map((entry) => (entry.id === trade.id ? trade : entry)));
-
-  const runPortfolioReplay = async () => {
-    if (profile.bankrollGp <= 0) {
-      setBacktestInfo("Set a bankroll above 0 gp to run a portfolio replay.");
+  const commitNumericProfileField = (field: NumericProfileField) => {
+    const raw = profileDraft[field];
+    if (raw == null) return;
+    const parsed = parseTradingProfile(JSON.stringify({ ...profile, [field]: Number(raw) }));
+    if (!parsed) {
+      setProfileDraft((current) => ({ ...current, [field]: String(profile[field]) }));
+      setProfileError("Trading profile values must stay within the displayed bounds.");
       return;
     }
-    setBacktestRunning(true);
-    setBacktest(null);
-    setBacktestInfo("Fitting patterns only on pre-fold Weird Gloop history…");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    try {
-      const cycles: StrategyCycle[] = [];
-      const sample = sortedMatches.slice(0, 40);
-      for (const match of sample) {
-        const history = match.history;
-        const quoteHistory = match.quoteHistory;
-        const buyLimit = match.pattern.buyLimit;
-        if (!history || !quoteHistory || buyLimit == null) continue;
-        const historical = walkForwardCycles(history, quoteHistory).filter((cycle) =>
-          isStrategyHoldAllowed(
-            profile.mode,
-            profile.maxHoldHours,
-            (cycle.sellAt - cycle.buyAt) / 3_600_000,
-          ),
-        );
-        for (const cycle of historical) {
-          cycles.push({
-            ...cycle,
-            itemId: match.item.id,
-            itemName: match.item.name,
-            buyLimit,
-          });
-        }
-      }
-      const result = simulatePortfolioBacktest(cycles, profile);
-      setBacktest(result);
-      setBacktestInfo(
-        result
-          ? `Replayed ${cycles.length.toLocaleString("en-US")} walk-forward observations from the top ${sample.length} current matches.`
-          : "No usable, volume-backed walk-forward cycles were available for the selected matches.",
-      );
-    } catch (error) {
-      setBacktestInfo(
-        error instanceof Error ? `Replay failed: ${error.message}` : "Replay failed unexpectedly.",
-      );
-    } finally {
-      setBacktestRunning(false);
-    }
-  };
-
-  const resetPaperStorage = () => {
-    try {
-      localStorage.removeItem(PAPER_JOURNAL_KEY);
-      setPaperTrades([]);
-      setPaperError("");
-    } catch (error) {
-      setPaperError(
-        error instanceof Error
-          ? `Could not reset journal: ${error.message}`
-          : "Could not reset journal.",
-      );
-    }
+    setProfile(parsed);
+    setProfileDraft((current) => {
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    setProfileError("");
   };
 
   const resetProfileStorage = () => {
     try {
       localStorage.removeItem(TRADING_PROFILE_KEY);
       setProfile(DEFAULT_TRADING_PROFILE);
+      setProfileDraft({});
       setProfileError("");
     } catch (error) {
       setProfileError(
@@ -935,7 +829,7 @@ function TimeArbitrageView() {
             className="live-control"
             placeholder="Item name"
             value={filters.q}
-            onChange={(e) => setFilters({ ...filters, q: e.target.value })}
+            onChange={(e) => setFilters((current) => ({ ...current, q: e.target.value }))}
           />
         </div>
         <div className="live-field">
@@ -944,9 +838,11 @@ function TimeArbitrageView() {
             id="members"
             className="live-control"
             value={filters.members}
-            onChange={(e) =>
-              setFilters({ ...filters, members: e.target.value as Filters["members"] })
-            }
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value === "all" || value === "members" || value === "f2p")
+                setFilters((current) => ({ ...current, members: value }));
+            }}
           >
             <option value="all">All items</option>
             <option value="members">Members</option>
@@ -959,7 +855,9 @@ function TimeArbitrageView() {
             id="net-limit"
             className="live-control"
             value={filters.netLimit}
-            onChange={(e) => setFilters({ ...filters, netLimit: Number(e.target.value) })}
+            onChange={(e) =>
+              setFilters((current) => ({ ...current, netLimit: Number(e.target.value) }))
+            }
           >
             <option value="0">Any</option>
             <option value="100000">100k+ gp</option>
@@ -974,22 +872,38 @@ function TimeArbitrageView() {
           <input
             id="roi"
             type="number"
+            min="0"
             step="0.5"
             className="live-control"
             value={filters.roi}
-            onChange={(e) => setFilters({ ...filters, roi: e.target.value })}
+            aria-invalid={roiFilter.error != null}
+            aria-describedby={roiFilter.error ? "roi-filter-error" : undefined}
+            onChange={(e) => setFilters((current) => ({ ...current, roi: e.target.value }))}
           />
+          {roiFilter.error && (
+            <span className="live-field-error" id="roi-filter-error" role="alert">
+              {roiFilter.error}
+            </span>
+          )}
         </div>
         <div className="live-field">
           <label htmlFor="volume">Minimum 24h Weird Gloop volume</label>
           <input
             id="volume"
             type="number"
-            step="100"
+            min="0"
+            step="1"
             className="live-control"
             value={filters.volume}
-            onChange={(e) => setFilters({ ...filters, volume: Number(e.target.value) || 0 })}
+            aria-invalid={volumeFilter.error != null}
+            aria-describedby={volumeFilter.error ? "volume-filter-error" : undefined}
+            onChange={(e) => setFilters((current) => ({ ...current, volume: e.target.value }))}
           />
+          {volumeFilter.error && (
+            <span className="live-field-error" id="volume-filter-error" role="alert">
+              {volumeFilter.error}
+            </span>
+          )}
         </div>
         <div className="live-field">
           <label htmlFor="sort">Sort items</label>
@@ -997,7 +911,7 @@ function TimeArbitrageView() {
             id="sort"
             className="live-control"
             value={filters.sort}
-            onChange={(e) => setFilters({ ...filters, sort: e.target.value })}
+            onChange={(e) => setFilters((current) => ({ ...current, sort: e.target.value }))}
           >
             <option value="quality">Best-supported opportunity</option>
             <option value="strategy">Budget-aware strategy score</option>
@@ -1073,8 +987,9 @@ function TimeArbitrageView() {
               type="number"
               min="0"
               step="1"
-              value={profile.bankrollGp}
-              onChange={(event) => setProfileField("bankrollGp", Number(event.target.value))}
+              value={profileDraft.bankrollGp ?? profile.bankrollGp}
+              onChange={(event) => updateNumericProfileField("bankrollGp", event.target.value)}
+              onBlur={() => commitNumericProfileField("bankrollGp")}
             />
           </label>
           <label className="live-field">
@@ -1085,8 +1000,9 @@ function TimeArbitrageView() {
               min="1"
               max="100"
               step="1"
-              value={profile.maxPositionPct}
-              onChange={(event) => setProfileField("maxPositionPct", Number(event.target.value))}
+              value={profileDraft.maxPositionPct ?? profile.maxPositionPct}
+              onChange={(event) => updateNumericProfileField("maxPositionPct", event.target.value)}
+              onBlur={() => commitNumericProfileField("maxPositionPct")}
             />
           </label>
           <label className="live-field">
@@ -1097,8 +1013,9 @@ function TimeArbitrageView() {
               min="1"
               max="8"
               step="1"
-              value={profile.slots}
-              onChange={(event) => setProfileField("slots", Number(event.target.value))}
+              value={profileDraft.slots ?? profile.slots}
+              onChange={(event) => updateNumericProfileField("slots", event.target.value)}
+              onBlur={() => commitNumericProfileField("slots")}
             />
           </label>
           <label className="live-field">
@@ -1109,8 +1026,9 @@ function TimeArbitrageView() {
               min="1"
               max="72"
               step="1"
-              value={profile.maxHoldHours}
-              onChange={(event) => setProfileField("maxHoldHours", Number(event.target.value))}
+              value={profileDraft.maxHoldHours ?? profile.maxHoldHours}
+              onChange={(event) => updateNumericProfileField("maxHoldHours", event.target.value)}
+              onBlur={() => commitNumericProfileField("maxHoldHours")}
             />
           </label>
           <label className="live-field">
@@ -1121,8 +1039,9 @@ function TimeArbitrageView() {
               min="0.1"
               max="100"
               step="0.1"
-              value={profile.volumeSharePct}
-              onChange={(event) => setProfileField("volumeSharePct", Number(event.target.value))}
+              value={profileDraft.volumeSharePct ?? profile.volumeSharePct}
+              onChange={(event) => updateNumericProfileField("volumeSharePct", event.target.value)}
+              onBlur={() => commitNumericProfileField("volumeSharePct")}
             />
           </label>
           <label className="live-field">
@@ -1207,126 +1126,6 @@ function TimeArbitrageView() {
           <div className="live-hint">Top actual-volume markets</div>
         </div>
       </section>
-      <section className="live-card live-backtest">
-        <div className="live-title">
-          <div>
-            <h3>Walk-forward portfolio replay</h3>
-            <p>
-              Each 7-day test fold uses only earlier Gloop data to select its entry/hold pattern.
-              Capital, position %, slots, GE limits, observed candle volumes, and per-item GE tax
-              constrain replayed trades.
-            </p>
-          </div>
-          <button
-            className="live-button"
-            type="button"
-            disabled={status !== "ready" || backtestRunning}
-            onClick={() => void runPortfolioReplay()}
-          >
-            {backtestRunning ? "Replaying…" : "Run replay on top 40 matches"}
-          </button>
-        </div>
-        {backtestInfo && (
-          <p className="live-meta" role="status">
-            {backtestInfo}
-          </p>
-        )}
-        {backtest && (
-          <div className="live-stats">
-            <div className="live-stat">
-              <div className="live-label">Replay net</div>
-              <div className="live-value">{gp(backtest.netGp)}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Return on bankroll</div>
-              <div className="live-value">{pct(backtest.netRoi)}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Accepted trades / win rate</div>
-              <div className="live-value">
-                {backtest.trades} · {pct(backtest.winPct)}
-              </div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Realized max drawdown</div>
-              <div className="live-value">{gp(backtest.realizedMaxDrawdownGp)}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Net GP / slot-hour</div>
-              <div className="live-value">
-                {backtest.netGpPerSlotHour == null ? "—" : gp(backtest.netGpPerSlotHour)}
-              </div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Slot-hours used</div>
-              <div className="live-value">{backtest.slotHours.toFixed(1)}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Skipped: no free slot</div>
-              <div className="live-value">{backtest.skippedNoSlot}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Skipped: same item already open</div>
-              <div className="live-value">{backtest.skippedDuplicateItem}</div>
-            </div>
-            <div className="live-stat">
-              <div className="live-label">Skipped: budget / volume</div>
-              <div className="live-value">
-                {backtest.skippedBudget} / {backtest.skippedVolume}
-              </div>
-            </div>
-          </div>
-        )}
-        <p className="live-meta">
-          Historical candle volume is only a conservative capacity proxy, not market depth or
-          guaranteed fills. Replay omits spread/slippage and is not a forecast; skipped same-item
-          overlaps and positions outside the selected top 40 are not traded.
-        </p>
-      </section>
-      <section className="live-card live-paper-journal">
-        <div className="live-title">
-          <div>
-            <h3>Paper-trading journal</h3>
-            <p>
-              Manual offers and fills stay in this browser; nothing is sent to the game or an
-              exchange.
-            </p>
-          </div>
-          <div className="live-kicker">
-            {paperTrades.length} tracked · {gp(paperRealized)} realized net
-          </div>
-        </div>
-        {paperError && (
-          <p role="alert" className="live-error">
-            {paperError}
-          </p>
-        )}
-        <div className="live-actions">
-          <button className="live-button" type="button" onClick={resetPaperStorage}>
-            Clear local journal
-          </button>
-        </div>
-        <div className="live-paper-list">
-          {paperTrades.map((trade) => (
-            <PaperTradeCard
-              key={trade.id}
-              trade={trade}
-              onChange={updatePaperTrade}
-              onRemove={() =>
-                setPaperTrades((current) => current.filter((entry) => entry.id !== trade.id))
-              }
-            />
-          ))}
-          {paperTrades.length === 0 && (
-            <div className="live-empty">
-              <strong>No paper trades yet.</strong>
-              <p>
-                Save a signal below, then enter offers and manually record observed partial fills.
-              </p>
-            </div>
-          )}
-        </div>
-      </section>
       <section className="live-feature">
         <article className="live-card">
           {featured ? (
@@ -1392,13 +1191,6 @@ function TimeArbitrageView() {
                   {hours(featurePattern?.holdHours ?? null)} pattern window
                 </span>
               </div>
-              <button
-                className="live-button"
-                type="button"
-                onClick={() => addPaperSignal(featured)}
-              >
-                Save signal to paper journal
-              </button>
               <p className="live-copy">
                 Latest low-side buy reference {gp(featured.quote.low)} · high-side sell reference{" "}
                 {gp(featured.quote.high)}. A quote is only treated as current for 30 minutes.
@@ -1435,6 +1227,7 @@ function TimeArbitrageView() {
           </div>
         )}
       </section>
+      <LongRangeContext row={chartRow} />
       <section>
         <div className="live-title">
           <div>
@@ -1487,9 +1280,6 @@ function TimeArbitrageView() {
                       : `${ratio.toFixed(1)}× one limit in 24h`}{" "}
                     · {p.count} holdout cycles · {hours(p.holdHours)} window
                   </div>
-                  <button className="live-button" type="button" onClick={() => addPaperSignal(m)}>
-                    Paper-trade this signal
-                  </button>
                 </article>
               );
             })}
