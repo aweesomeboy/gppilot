@@ -937,9 +937,10 @@ function TimeArbitrageView() {
   };
 
   return (
-    <div className="live">
-      <header className="live-head">
-        <div>
+    <div className="live live-terminal">
+      <header className="live-head live-page-heading">
+        <div className="live-page-heading-copy">
+          <div className="live-eyebrow">MARKET STRATEGY WORKSPACE</div>
           <h1>Time arbitrage</h1>
           <div className="live-sub">
             Patterns learned from 90 days of Weird Gloop history; buy/sell references checked
@@ -953,7 +954,7 @@ function TimeArbitrageView() {
           GLOOP 90D · WIKI QUOTES
         </div>
       </header>
-      <div className="live-filters">
+      <div className="live-filters live-filter-panel">
         <div className="live-field">
           <label htmlFor="q">Search scanned items</label>
           <input
@@ -1220,7 +1221,7 @@ function TimeArbitrageView() {
           </p>
         )}
       </section>
-      <section className="live-card">
+      <section className="live-card live-plan-panel">
         <div className="live-title">
           <div>
             <h3>Saved manual trade plans</h3>
@@ -1262,14 +1263,14 @@ function TimeArbitrageView() {
           are substituted.
         </div>
       )}
-      <div className="live-state">
+      <div className="live-state live-scan-state">
         <div>
           {progress}
           {failed > 0 ? ` · ${failed} history requests unavailable` : ""}
         </div>
         <div>{asOf ? `Latest observed quote ${quoteTime(asOf, timeZone)}` : ""}</div>
       </div>
-      <div className="live-card" style={{ marginBottom: 12 }}>
+      <div className="live-card live-health-panel">
         <div className="live-title">
           <div>
             <h3>Data health</h3>
@@ -1326,25 +1327,25 @@ function TimeArbitrageView() {
           ))}
         </div>
       )}
-      <section className="live-stats">
-        <div className="live-stat">
+      <section className="live-stats live-kpi-grid">
+        <div className="live-stat live-kpi">
           <div className="live-label">Patterns meeting filters</div>
           <div className="live-value">{status === "ready" ? sortedMatches.length : "—"}</div>
           <div className="live-hint">90-day patterns · side-aware holdout</div>
         </div>
-        <div className="live-stat">
+        <div className="live-stat live-kpi">
           <div className="live-label">Median holdout net ROI</div>
           <div className="live-value">{status === "ready" ? pct(medianNetRoi) : "—"}</div>
           <div className="live-hint">Later-period reference trades · estimated GE tax deducted</div>
         </div>
-        <div className="live-stat">
+        <div className="live-stat live-kpi">
           <div className="live-label">Buy quotes in historical band</div>
           <div className="live-value">{status === "ready" ? inBand : "—"}</div>
           <div className="live-hint">
             Fresh low-side quote · at or below holdout 75th percentile
           </div>
         </div>
-        <div className="live-stat">
+        <div className="live-stat live-kpi">
           <div className="live-label">History series loaded</div>
           <div className="live-value">
             {rows.length} / {candidates.length}
@@ -1352,14 +1353,12 @@ function TimeArbitrageView() {
           <div className="live-hint">Top actual-volume markets</div>
         </div>
       </section>
-      <section className="live-feature">
-        <article className="live-card">
+      <section className="live-feature live-dashboard">
+        <article className="live-card live-featured-card">
           {featured ? (
             <>
               <div className="live-kicker">
-                {status === "ready"
-                  ? "Next matching buy window"
-                  : "Next buy window so far · scan in progress"}
+                {status === "ready" ? "FEATURED OPPORTUNITY" : "LIVE SCAN · BEST MATCH SO FAR"}
               </div>
               <h2>{featured.item.name}</h2>
               <p className="live-copy">
@@ -1372,96 +1371,167 @@ function TimeArbitrageView() {
                 nowMs={nowMs}
                 timeZone={timeZone}
               />
-              <div className="live-pills">
-                <span className="live-pill">
-                  {pct(featurePattern?.netRoi)} net ROI · {pct(featurePattern?.roi)} gross
-                </span>
-                {filters.sort === "balanced" && (
-                  <span className="live-pill">Combined score {featured.balancedScore}/100</span>
-                )}
-                <span className="live-pill">
-                  +{gp(featurePattern?.netProfitGp)} net / item{" "}
-                  <small>(gross {gp(featurePattern?.profitGp)})</small>
-                </span>
-                <span className="live-pill">
-                  Quality score {featured.qualityScore}/100
-                  <small> · heuristic, not a profit forecast</small>
-                </span>
-                <span className="live-pill">
-                  {featured.pattern.buyLimit
-                    ? `${qty(featured.pattern.buyLimit)} limit · ${gp(featured.pattern.netProfitLimitGp)} net / limit`
-                    : "GE limit unavailable"}
-                </span>
-                <span
-                  className={`live-pill ${featurePattern && featurePattern.riskScore >= 50 ? "risk" : ""}`}
-                >
-                  Confidence floor {featurePattern?.confidenceScore}% · risk{" "}
-                  {featurePattern?.riskScore}/100
-                </span>
-                {featured.pattern.volumeLimitRatio == null ? (
-                  <span className="live-pill">Liquidity proxy unavailable</span>
-                ) : (
-                  <span
-                    className={`live-pill ${featured.pattern.volumeLimitRatio < 1 ? "watch" : ""}`}
+              <div className="live-feature-metrics">
+                <div className="live-feature-metric">
+                  <span>NET RETURN</span>
+                  <strong
+                    className={
+                      featurePattern && featurePattern.netRoi >= 0 ? "positive" : "negative"
+                    }
                   >
-                    {featured.pattern.volumeLimitRatio < 1 ? "Thin" : "Active"} ·{" "}
-                    {featured.pattern.volumeLimitRatio.toFixed(1)}× one limit / 24h
+                    {pct(featurePattern?.netRoi)}
+                  </strong>
+                  <small>gross {pct(featurePattern?.roi)}</small>
+                </div>
+                <div className="live-feature-metric">
+                  <span>NET PER ITEM</span>
+                  <strong>{gp(featurePattern?.netProfitGp)}</strong>
+                  <small>after estimated GE tax</small>
+                </div>
+                <div className="live-feature-metric">
+                  <span>NET PER LIMIT</span>
+                  <strong>{gp(featured.pattern.netProfitLimitGp)}</strong>
+                  <small>
+                    {featured.pattern.buyLimit
+                      ? `${qty(featured.pattern.buyLimit)} items / 4h`
+                      : "GE limit unavailable"}
+                  </small>
+                </div>
+                <div className="live-feature-metric">
+                  <span>QUALITY SCORE</span>
+                  <strong>
+                    {featured.qualityScore}
+                    <em>/100</em>
+                  </strong>
+                  <small>ranking heuristic, not a forecast</small>
+                </div>
+              </div>
+              <div className="live-signal-facts">
+                <span>
+                  Confidence floor <strong>{featurePattern?.confidenceScore ?? "—"}%</strong>
+                </span>
+                <span>
+                  Risk <strong>{featurePattern?.riskScore ?? "—"}/100</strong>
+                </span>
+                <span>
+                  {featured.pattern.volumeLimitRatio == null
+                    ? "Liquidity proxy unavailable"
+                    : `${featured.pattern.volumeLimitRatio < 1 ? "Thin" : "Active"} liquidity · ${featured.pattern.volumeLimitRatio.toFixed(1)}× one limit / 24h`}
+                </span>
+                <span>{featurePattern?.trainingCycles ?? "—"} training matches</span>
+                <span>
+                  {Math.round((featurePattern?.repeat ?? 0) * 100)}% net-positive ·{" "}
+                  {featurePattern?.wins ?? 0}/{featurePattern?.count ?? 0}
+                </span>
+                <span>{hours(featurePattern?.holdHours ?? null)} pattern window</span>
+                {filters.sort === "balanced" && (
+                  <span>
+                    Combined score <strong>{featured.balancedScore}/100</strong>
                   </span>
                 )}
-                <span className="live-pill">{featurePattern?.trainingCycles} training matches</span>
-                <span className="live-pill">
-                  {Math.round((featurePattern?.repeat ?? 0) * 100)}% net-positive ·{" "}
-                  {featurePattern?.wins}/{featurePattern?.count}
-                </span>
-                <span className="live-pill">
-                  {hours(featurePattern?.holdHours ?? null)} pattern window
-                </span>
               </div>
               {featureRobustness && (
-                <div className="live-pills">
-                  <span className="live-pill">{featureRobustness.sampleCount} holdout cycles</span>
-                  <span className="live-pill">
-                    {featureRobustness.profitableFoldPct == null
-                      ? "Profitable folds unknown"
-                      : `${featureRobustness.profitableFoldPct.toFixed(0)}% profitable folds`}
-                  </span>
-                  <span className="live-pill">
-                    Worst fold {featureRobustness.worstFold?.key ?? "unknown"} ·{" "}
-                    {pct(featureRobustness.worstFold?.worstNetRoi)}
-                  </span>
-                  <span className="live-pill">
-                    Max drawdown {pct(featureRobustness.maxDrawdownPct)}
-                  </span>
-                  <span className="live-pill">
-                    Idle capital {pct(featureRobustness.idleCapitalPct)}
-                  </span>
-                  {featureRobustness.sensitivity.map((s) => (
-                    <span className="live-pill" key={s.holdHours}>
-                      {s.holdHours}h sensitivity: {s.sampleCount} cycles · {pct(s.medianNetRoi)}
+                <div className="live-evidence-panel">
+                  <div className="live-section-heading">
+                    <div>
+                      <strong>Historical robustness</strong>
+                      <span>
+                        Walk-forward holdout evidence · not a guarantee of future performance
+                      </span>
+                    </div>
+                    <span className="live-evidence-count">
+                      {featureRobustness.sampleCount} samples
                     </span>
-                  ))}
+                  </div>
+                  <div className="live-evidence-grid">
+                    <div>
+                      <span>Profitable folds</span>
+                      <strong>
+                        {featureRobustness.profitableFoldPct == null
+                          ? "Unknown"
+                          : `${featureRobustness.profitableFoldPct.toFixed(0)}%`}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Worst fold</span>
+                      <strong>{pct(featureRobustness.worstFold?.worstNetRoi)}</strong>
+                      <small>{featureRobustness.worstFold?.key ?? "No fold data"}</small>
+                    </div>
+                    <div>
+                      <span>Max drawdown</span>
+                      <strong>{pct(featureRobustness.maxDrawdownPct)}</strong>
+                    </div>
+                    <div>
+                      <span>Idle capital</span>
+                      <strong>{pct(featureRobustness.idleCapitalPct)}</strong>
+                    </div>
+                  </div>
+                  <div className="live-sensitivity">
+                    <span>HOLD-WINDOW SENSITIVITY</span>
+                    {featureRobustness.sensitivity.map((s) => (
+                      <div className="live-sensitivity-row" key={s.holdHours}>
+                        <span>{s.holdHours}h</span>
+                        <div className="live-sensitivity-track">
+                          <i
+                            style={{
+                              width: `${s.sampleCount ? Math.max(5, Math.min(100, (s.sampleCount / Math.max(1, featureRobustness.sampleCount)) * 100)) : 0}%`,
+                            }}
+                          />
+                        </div>
+                        <strong>{s.sampleCount ? pct(s.medianNetRoi) : "—"}</strong>
+                        <small>{s.sampleCount} cycles</small>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
               {featureScenarios.length > 0 && (
-                <div className="live-pills">
-                  {featureScenarios.map((scenario) => (
-                    <span
-                      className={`live-pill ${scenario.name === "Stress" ? "risk" : ""}`}
-                      key={scenario.name}
-                    >
-                      {scenario.name}: {scenario.partialFillPct}% modeled fill ·{" "}
-                      {gp(scenario.netGp)} net · {pct(scenario.netRoi)} · {scenario.timeToFillHours}
-                      h to fill · {scenario.entrySlippagePct}% entry /{scenario.exitSlippagePct}%
-                      exit slip
-                    </span>
-                  ))}
+                <div className="live-scenario-panel">
+                  <div className="live-section-heading">
+                    <div>
+                      <strong>Execution scenarios</strong>
+                      <span>
+                        Modeled assumptions only · observed volume is not guaranteed liquidity
+                      </span>
+                    </div>
+                  </div>
+                  <div className="live-scenario-grid">
+                    {featureScenarios.map((scenario) => (
+                      <article
+                        className={`live-scenario-card ${scenario.name.toLowerCase()}`}
+                        key={scenario.name}
+                      >
+                        <div className="live-scenario-heading">
+                          <strong>{scenario.name}</strong>
+                          <span>{scenario.partialFillPct}% fill assumption</span>
+                        </div>
+                        <strong className="live-scenario-profit">{gp(scenario.netGp)}</strong>
+                        <span className="live-scenario-roi">
+                          {pct(scenario.netRoi)} modeled net
+                        </span>
+                        <div className="live-scenario-details">
+                          <span>{scenario.timeToFillHours}h to fill</span>
+                          <span>
+                            {scenario.entrySlippagePct}% entry · {scenario.exitSlippagePct}% exit
+                            slip
+                          </span>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
                 </div>
               )}
-              <div className="live-actions">
-                <button className="live-button" type="button" onClick={saveFeaturedPlan}>
+              <div className="live-featured-actions">
+                <button
+                  className="live-button live-primary-button"
+                  type="button"
+                  onClick={saveFeaturedPlan}
+                >
                   Save manual trade plan
                 </button>
-                <span className="live-meta">Reminder only; you place and manage GE offers.</span>
+                <span className="live-meta">
+                  <strong>Manual only.</strong> You place and manage every offer.
+                </span>
               </div>
               <p className="live-copy">
                 Latest low-side buy reference {gp(featured.quote.low)} · high-side sell reference{" "}

@@ -267,6 +267,7 @@ function isManualTradePlan(value: unknown): value is ManualTradePlan {
     finiteInRange(value["quantity"], 1, Number.MAX_SAFE_INTEGER) &&
     Number.isFinite(evidence["netRoi"]) &&
     Number.isFinite(evidence["confidenceScore"]) &&
+    typeof evidence["holdoutCount"] === "number" &&
     Number.isSafeInteger(evidence["holdoutCount"]) &&
     evidence["holdoutCount"] >= 0 &&
     (evidence["worstNetRoi"] === null || Number.isFinite(evidence["worstNetRoi"]))
