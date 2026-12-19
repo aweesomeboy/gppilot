@@ -38,6 +38,36 @@ export type HistoricalCycle = {
   sellVolume: number;
 };
 
+export type ReplayScenario = {
+  name: "Optimistic" | "Base" | "Stress";
+  fillPct: number;
+  timeToFillHours: number | null;
+  entrySlippagePct: number;
+  exitSlippagePct: number;
+  netGp: number;
+  netRoi: number;
+  partialFillPct: number;
+};
+
+export type RobustnessFold = {
+  key: string;
+  trades: number;
+  wins: number;
+  profitablePct: number;
+  medianNetRoi: number | null;
+  worstNetRoi: number | null;
+};
+
+export type PatternRobustness = {
+  sampleCount: number;
+  profitableFoldPct: number | null;
+  worstFold: RobustnessFold | null;
+  worstNetRoi: number | null;
+  maxDrawdownPct: number | null;
+  idleCapitalPct: number | null;
+  sensitivity: Array<{ holdHours: number; sampleCount: number; medianNetRoi: number | null }>;
+};
+
 const EXEMPT_NAMES = new Set([
   "old school bond",
   "energy potion",
@@ -510,6 +540,138 @@ export function walkForwardCycles(
     }
   }
   return cycles;
+}
+
+export function replayTradeScenarios(
+  buyGp: number,
+  sellGp: number,
+  itemName: string,
+  quantity = 1,
+): ReplayScenario[] {
+  if (
+    !Number.isFinite(buyGp) ||
+    !Number.isFinite(sellGp) ||
+    buyGp <= 0 ||
+    sellGp <= 0 ||
+    !Number.isFinite(quantity) ||
+    quantity < 1
+  )
+    return [];
+  const scenarios: Array<
+    Omit<ReplayScenario, "netGp" | "netRoi" | "partialFillPct"> & {
+      partialFillPct: number;
+    }
+  > = [
+    {
+      name: "Optimistic",
+      fillPct: 100,
+      timeToFillHours: 1,
+      entrySlippagePct: 0,
+      exitSlippagePct: 0,
+      partialFillPct: 100,
+    },
+    {
+      name: "Base",
+      fillPct: 85,
+      timeToFillHours: 6,
+      entrySlippagePct: 0.5,
+      exitSlippagePct: 0.5,
+      partialFillPct: 85,
+    },
+    {
+      name: "Stress",
+      fillPct: 50,
+      timeToFillHours: 24,
+      entrySlippagePct: 2,
+      exitSlippagePct: 3,
+      partialFillPct: 50,
+    },
+  ];
+  return scenarios.map((scenario) => {
+    const filledQty = Math.floor(quantity * (scenario.fillPct / 100));
+    const entryPrice = Math.ceil(buyGp * (1 + scenario.entrySlippagePct / 100));
+    const exitPrice = Math.floor(sellGp * (1 - scenario.exitSlippagePct / 100));
+    const taxGp = geTax(itemName, exitPrice);
+    const netGp = filledQty * (exitPrice - taxGp - entryPrice);
+    return {
+      ...scenario,
+      netGp,
+      netRoi: filledQty ? (netGp / (filledQty * entryPrice)) * 100 : 0,
+    };
+  });
+}
+
+export function summarizePatternRobustness(
+  cycles: HistoricalCycle[],
+  itemName: string,
+): PatternRobustness {
+  const foldSize = 7 * 86400 * 1000;
+  const foldMap = new Map<string, HistoricalCycle[]>();
+  for (const cycle of cycles) {
+    const key = new Date(Math.floor(cycle.buyAt / foldSize) * foldSize).toISOString().slice(0, 10);
+    foldMap.set(key, [...(foldMap.get(key) ?? []), cycle]);
+  }
+  const folds: RobustnessFold[] = [...foldMap.entries()].map(([key, foldCycles]) => {
+    const rois = foldCycles.map((cycle) => {
+      const sellAfterTax = cycle.sellGp - geTax(itemName, cycle.sellGp);
+      return ((sellAfterTax - cycle.buyGp) / cycle.buyGp) * 100;
+    });
+    const wins = rois.filter((roi) => roi > 0).length;
+    return {
+      key,
+      trades: rois.length,
+      wins,
+      profitablePct: rois.length ? (wins / rois.length) * 100 : 0,
+      medianNetRoi: median(rois),
+      worstNetRoi: rois.length ? Math.min(...rois) : null,
+    };
+  });
+  const profitableFolds = folds.filter((fold) => (fold.profitablePct ?? 0) > 50).length;
+  const sortedByRoi = [...folds].sort((a, b) => (a.worstNetRoi ?? 0) - (b.worstNetRoi ?? 0));
+  const allRois = cycles.map((cycle) => {
+    const sellAfterTax = cycle.sellGp - geTax(itemName, cycle.sellGp);
+    return ((sellAfterTax - cycle.buyGp) / cycle.buyGp) * 100;
+  });
+  let capitalPeak = 0;
+  let equity = 0;
+  let maxDrawdownPct = 0;
+  let busyMs = 0;
+  let firstBuy = Number.POSITIVE_INFINITY;
+  let lastSell = 0;
+  const ordered = [...cycles].sort((a, b) => a.buyAt - b.buyAt);
+  for (const cycle of ordered) {
+    firstBuy = Math.min(firstBuy, cycle.buyAt);
+    lastSell = Math.max(lastSell, cycle.sellAt);
+    const sellAfterTax = cycle.sellGp - geTax(itemName, cycle.sellGp);
+    equity += sellAfterTax - cycle.buyGp;
+    capitalPeak = Math.max(capitalPeak, equity);
+    const currentCost = Math.max(1, cycle.buyGp);
+    maxDrawdownPct = Math.max(maxDrawdownPct, ((capitalPeak - equity) / currentCost) * 100);
+    busyMs += Math.max(0, cycle.sellAt - cycle.buyAt);
+  }
+  const horizonMs = lastSell > firstBuy ? lastSell - firstBuy : 0;
+  const idleCapitalPct =
+    horizonMs > 0
+      ? clamp(((horizonMs - Math.min(horizonMs, busyMs)) / horizonMs) * 100, 0, 100)
+      : null;
+  const holdSensitivity = [6, 12, 24, 48, 72].map((holdHours) => {
+    const rois = cycles
+      .filter((cycle) => Math.abs((cycle.sellAt - cycle.buyAt) / 3600000 - holdHours) <= 6)
+      .map((cycle) => {
+        const sellAfterTax = cycle.sellGp - geTax(itemName, cycle.sellGp);
+        return ((sellAfterTax - cycle.buyGp) / cycle.buyGp) * 100;
+      });
+    return { holdHours, sampleCount: rois.length, medianNetRoi: median(rois) };
+  });
+  return {
+    sampleCount: allRois.length,
+    profitableFoldPct: folds.length ? (profitableFolds / folds.length) * 100 : null,
+    worstFold: sortedByRoi[0] ?? null,
+    worstNetRoi: allRois.length ? Math.min(...allRois) : null,
+    maxDrawdownPct: allRois.length ? maxDrawdownPct : null,
+    idleCapitalPct,
+    sensitivity: holdSensitivity,
+  };
 }
 
 export function minutesUntilBuy(entryHour: number | null, now: number) {

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   addPaperFill,
+  createManualTradePlan,
   createPaperTrade,
   DEFAULT_TRADING_PROFILE,
   isStrategyHoldAllowed,
   parsePaperTrades,
   parseTradingProfile,
   paperTradeTotals,
+  parseManualTradePlans,
+  parseAlertCooldowns,
   simulatePortfolioBacktest,
   updatePaperOffer,
   type PaperTrade,
@@ -142,5 +145,32 @@ describe("time arbitrage trading strategy tools", () => {
     expect(() =>
       addPaperFill(withSells, { side: "sell", price: 150, quantity: 2, at: 50_000 }),
     ).toThrow(/exceed the recorded buy fills/);
+  });
+  it("creates and validates manual trade plans without placing offers", () => {
+    const plan = createManualTradePlan(
+      {
+        itemId: 100,
+        itemName: "Rune item",
+        expiresAt: 20_000,
+        entryLowGp: 95,
+        entryHighGp: 100,
+        sellTargetGp: 120,
+        invalidationGp: 92,
+        quantity: 5,
+        evidence: { netRoi: 18, confidenceScore: 80, holdoutCount: 30, worstNetRoi: -4 },
+      },
+      10_000,
+    );
+    expect(plan.id).toContain("100-");
+    expect(parseManualTradePlans(JSON.stringify([plan]))).toEqual([plan]);
+    expect(() => createManualTradePlan({ ...plan, expiresAt: 10_000 }, 10_000)).toThrow(
+      /future expiry/,
+    );
+  });
+  it("parses alert cooldown timestamps and ignores invalid persisted data", () => {
+    expect(parseAlertCooldowns(JSON.stringify({ "100:open": 20_000 })).get("100:open")).toBe(
+      20_000,
+    );
+    expect(parseAlertCooldowns("{bad")).toEqual(new Map());
   });
 });

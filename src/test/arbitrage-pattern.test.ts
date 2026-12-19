@@ -9,7 +9,9 @@ import {
   opportunityQualityScore,
   percentileRank,
   quantile,
+  replayTradeScenarios,
   summarizeLongRangeRegime,
+  summarizePatternRobustness,
   volume24,
   walkForwardCycles,
   wilsonLower,
@@ -183,5 +185,29 @@ describe("arbitrage pattern maths", () => {
   });
   it("formats local quote timestamps using the 24-hour clock", () => {
     expect(quoteTime(Date.UTC(2026, 0, 1, 12) / 1000, "Europe/Ljubljana")).toBe("Jan 1, 13:00 CET");
+  });
+  it("shows conservative optimistic, base, and stress replay cases", () => {
+    const scenarios = replayTradeScenarios(100, 120, "Rune item", 10);
+    expect(scenarios.map((scenario) => scenario.name)).toEqual(["Optimistic", "Base", "Stress"]);
+    expect(scenarios[0]).toMatchObject({ fillPct: 100, timeToFillHours: 1, netGp: 180 });
+    expect(scenarios[2]!.fillPct).toBe(50);
+    expect(scenarios[2]!.timeToFillHours).toBe(24);
+  });
+  it("reports fold, drawdown, idle-capital, and hold sensitivity estimates", () => {
+    const cycles = Array.from({ length: 12 }, (_, i) => ({
+      buyAt: (i * 7 + 1) * 86400000,
+      sellAt: (i * 7 + 7) * 86400000,
+      buyGp: 100,
+      sellGp: i % 3 === 0 ? 90 : 120,
+      buyVolume: 100,
+      sellVolume: 100,
+    }));
+    const robustness = summarizePatternRobustness(cycles, "Rune item");
+    expect(robustness.sampleCount).toBe(12);
+    expect(robustness.profitableFoldPct).not.toBeNull();
+    expect(robustness.worstFold).not.toBeNull();
+    expect(robustness.maxDrawdownPct).not.toBeNull();
+    expect(robustness.idleCapitalPct).not.toBeNull();
+    expect(robustness.sensitivity.length).toBe(5);
   });
 });

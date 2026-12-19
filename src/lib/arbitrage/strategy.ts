@@ -2,6 +2,8 @@ import { geTax } from "./pattern";
 
 export const TRADING_PROFILE_KEY = "time-arbitrage-profile-v1";
 export const PAPER_JOURNAL_KEY = "time-arbitrage-paper-journal-v1";
+export const TRADE_PLAN_KEY = "time-arbitrage-manual-plans-v1";
+export const ALERT_COOLDOWN_KEY = "time-arbitrage-alert-cooldowns-v1";
 export const BUY_LIMIT_WINDOW_MS = 4 * 60 * 60 * 1000;
 
 export type StrategyMode = "quick" | "limit" | "swing";
@@ -50,6 +52,25 @@ export type PaperTrade = {
   sellOffer: { price: number; quantity: number; placedAt: number | null };
   firstBuyFillAt: number | null;
   fills: PaperFill[];
+};
+
+export type ManualTradePlan = {
+  id: string;
+  itemId: number;
+  itemName: string;
+  createdAt: number;
+  expiresAt: number;
+  entryLowGp: number;
+  entryHighGp: number;
+  sellTargetGp: number;
+  invalidationGp: number;
+  quantity: number;
+  evidence: {
+    netRoi: number;
+    confidenceScore: number;
+    holdoutCount: number;
+    worstNetRoi: number | null;
+  };
 };
 
 export type StrategyCycle = {
@@ -196,6 +217,88 @@ export function createPaperTrade(
     firstBuyFillAt: null,
     fills: [],
   };
+}
+
+export function createManualTradePlan(
+  input: Omit<ManualTradePlan, "id" | "createdAt">,
+  now = Date.now(),
+): ManualTradePlan {
+  if (
+    !Number.isSafeInteger(input.itemId) ||
+    input.itemId <= 0 ||
+    typeof input.itemName !== "string" ||
+    input.itemName.trim().length === 0 ||
+    !finiteInRange(input.entryLowGp, 1, Number.MAX_SAFE_INTEGER) ||
+    !finiteInRange(input.entryHighGp, input.entryLowGp, Number.MAX_SAFE_INTEGER) ||
+    !finiteInRange(input.sellTargetGp, 1, Number.MAX_SAFE_INTEGER) ||
+    !finiteInRange(input.invalidationGp, 1, Number.MAX_SAFE_INTEGER) ||
+    !Number.isSafeInteger(input.quantity) ||
+    input.quantity < 1 ||
+    !(
+      Number.isSafeInteger(input.expiresAt) &&
+      input.expiresAt > now &&
+      input.expiresAt <= Number.MAX_SAFE_INTEGER
+    )
+  )
+    throw new RangeError("Trade plan fields must be valid and the plan must have a future expiry.");
+  return {
+    ...input,
+    id: `${input.itemId}-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: now,
+  };
+}
+
+function isManualTradePlan(value: unknown): value is ManualTradePlan {
+  if (!isRecord(value) || !isRecord(value["evidence"])) return false;
+  const evidence = value["evidence"];
+  return (
+    typeof value["id"] === "string" &&
+    Number.isSafeInteger(value["itemId"]) &&
+    finiteInRange(value["itemId"], 1, Number.MAX_SAFE_INTEGER) &&
+    typeof value["itemName"] === "string" &&
+    value["itemName"].length > 0 &&
+    finiteInRange(value["createdAt"], 0, Number.MAX_SAFE_INTEGER) &&
+    finiteInRange(value["expiresAt"], 0, Number.MAX_SAFE_INTEGER) &&
+    finiteInRange(value["entryLowGp"], 1, Number.MAX_SAFE_INTEGER) &&
+    finiteInRange(value["entryHighGp"], 1, Number.MAX_SAFE_INTEGER) &&
+    finiteInRange(value["sellTargetGp"], 1, Number.MAX_SAFE_INTEGER) &&
+    finiteInRange(value["invalidationGp"], 1, Number.MAX_SAFE_INTEGER) &&
+    Number.isSafeInteger(value["quantity"]) &&
+    finiteInRange(value["quantity"], 1, Number.MAX_SAFE_INTEGER) &&
+    Number.isFinite(evidence["netRoi"]) &&
+    Number.isFinite(evidence["confidenceScore"]) &&
+    Number.isSafeInteger(evidence["holdoutCount"]) &&
+    evidence["holdoutCount"] >= 0 &&
+    (evidence["worstNetRoi"] === null || Number.isFinite(evidence["worstNetRoi"]))
+  );
+}
+
+export function parseManualTradePlans(raw: string | null): ManualTradePlan[] | null {
+  if (raw == null) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) && value.every(isManualTradePlan) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseAlertCooldowns(raw: string | null): Map<string, number> {
+  if (!raw) return new Map();
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isRecord(value)) return new Map();
+    return new Map(
+      Object.entries(value)
+        .filter(
+          (entry) =>
+            typeof entry[1] === "number" && finiteInRange(entry[1], 0, Number.MAX_SAFE_INTEGER),
+        )
+        .map(([key, until]) => [key, until as number]),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 function isPaperFill(value: unknown): value is PaperFill {
