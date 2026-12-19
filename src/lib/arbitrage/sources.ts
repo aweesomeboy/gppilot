@@ -165,91 +165,138 @@ export const getArbitrageHistories = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     return Promise.all(
       data.ids.map(async (id) => {
+        const failures: Array<{ source: "Weird Gloop" | "OSRS Wiki"; message: string }> = [];
+        let gloop: GloopPoint[] | null = null;
+        let gloopCachedAt: number | null = null;
+        let wikiHistory: { data: WikiCandle[]; timestep: number } | null = null;
+        let wikiCachedAt: number | null = null;
+
         try {
-          const [gloop, wikiHistory] = await Promise.all([
-            (async () => {
-              const cached = gloopCache.get(id);
-              if (cached && Date.now() - cached.at < 3600000) return cached.value;
-              const response = await fetch(
-                `https://api.weirdgloop.org/exchange/history/osrs/last90d?id=${id}`,
-                { headers: UA, signal: AbortSignal.timeout(12000) },
-              );
-              if (!response.ok)
-                throw new Error(`Weird Gloop 90-day history returned ${response.status}`);
-              const points: unknown = asRecord(await response.json())?.[String(id)];
-              if (!Array.isArray(points) || points.length === 0)
-                throw new Error(`Weird Gloop returned no 90-day history for item ${id}`);
-              const clean = points
-                .map((point) => {
-                  const parsed = asRecord(point);
-                  const parsedId =
-                    typeof parsed?.["id"] === "string" ? Number(parsed["id"]) : parsed?.["id"];
-                  if (
-                    !parsed ||
-                    !Number.isSafeInteger(parsedId) ||
-                    Number(parsedId) <= 0 ||
-                    !isFiniteNumber(parsed["price"]) ||
-                    !isFiniteNumber(parsed["volume"]) ||
-                    !isFiniteNumber(parsed["timestamp"])
-                  )
-                    return null;
-                  return {
-                    id: Number(parsedId),
-                    price: parsed["price"],
-                    volume: parsed["volume"],
-                    timestamp: parsed["timestamp"],
-                  };
-                })
-                .filter((point): point is GloopPoint => point !== null)
-                .filter((point) => point.price > 0)
-                .sort((a, b) => a.timestamp - b.timestamp);
-              if (!clean.length)
-                throw new Error(`Weird Gloop returned no usable 90-day history for item ${id}`);
-              gloopCache.set(id, { at: Date.now(), value: clean });
-              return clean;
-            })(),
-            (async () => {
-              const cached = timeseriesCache.get(id);
-              if (cached && Date.now() - cached.at < 3600000) return cached.value;
-              const raw = asRecord(await wiki(`/timeseries?id=${id}&lookback=30d`));
-              const rawData = raw?.["data"];
-              const step = Number(raw?.["timestep"]);
-              if (!Array.isArray(rawData) || !Number.isFinite(step) || step <= 0)
-                throw new Error(`OSRS Wiki returned invalid time-series data for item ${id}`);
-              const dataArray = rawData
-                .map((candle) => {
-                  const parsed = asRecord(candle);
-                  if (
-                    !parsed ||
-                    !isFiniteNumber(parsed["timestamp"]) ||
-                    !isFiniteNumber(parsed["avgHighPrice"]) ||
-                    !isFiniteNumber(parsed["avgLowPrice"]) ||
-                    !isFiniteNumber(parsed["highPriceVolume"]) ||
-                    !isFiniteNumber(parsed["lowPriceVolume"])
-                  )
-                    return null;
-                  return {
-                    timestamp: parsed["timestamp"],
-                    avgHighPrice: parsed["avgHighPrice"],
-                    avgLowPrice: parsed["avgLowPrice"],
-                    highPriceVolume: parsed["highPriceVolume"],
-                    lowPriceVolume: parsed["lowPriceVolume"],
-                  };
-                })
-                .filter((candle): candle is WikiCandle => candle !== null);
-              const clean = {
-                data: dataArray,
-                timestep: step,
-              };
-              timeseriesCache.set(id, { at: Date.now(), value: clean });
-              return clean;
-            })(),
-          ]);
-          const history = bucketGloop(gloop);
-          return { id, history, quoteHistory: wikiHistory, volume24: volume24(gloop) };
-        } catch {
-          return { id, error: true as const };
+          const cached = gloopCache.get(id);
+          if (cached) {
+            gloop = cached.value;
+            gloopCachedAt = cached.at;
+            if (Date.now() - cached.at >= 3600000) gloop = null;
+          }
+          if (!gloop) {
+            const response = await fetch(
+              `https://api.weirdgloop.org/exchange/history/osrs/last90d?id=${id}`,
+              { headers: UA, signal: AbortSignal.timeout(12000) },
+            );
+            if (!response.ok)
+              throw new Error(`Weird Gloop 90-day history returned ${response.status}`);
+            const points: unknown = asRecord(await response.json())?.[String(id)];
+            if (!Array.isArray(points) || points.length === 0)
+              throw new Error(`Weird Gloop returned no 90-day history for item ${id}`);
+            const clean = points
+              .map((point) => {
+                const parsed = asRecord(point);
+                const parsedId =
+                  typeof parsed?.["id"] === "string" ? Number(parsed["id"]) : parsed?.["id"];
+                if (
+                  !parsed ||
+                  !Number.isSafeInteger(parsedId) ||
+                  Number(parsedId) <= 0 ||
+                  !isFiniteNumber(parsed["price"]) ||
+                  !isFiniteNumber(parsed["volume"]) ||
+                  !isFiniteNumber(parsed["timestamp"])
+                )
+                  return null;
+                return {
+                  id: Number(parsedId),
+                  price: parsed["price"],
+                  volume: parsed["volume"],
+                  timestamp: parsed["timestamp"],
+                };
+              })
+              .filter((point): point is GloopPoint => point !== null)
+              .filter((point) => point.price > 0)
+              .sort((a, b) => a.timestamp - b.timestamp);
+            if (!clean.length)
+              throw new Error(`Weird Gloop returned no usable 90-day history for item ${id}`);
+            gloop = clean;
+            gloopCachedAt = Date.now();
+            gloopCache.set(id, { at: gloopCachedAt, value: clean });
+          }
+        } catch (error) {
+          failures.push({
+            source: "Weird Gloop",
+            message: error instanceof Error ? error.message : "Weird Gloop request failed",
+          });
+          if (gloopCache.has(id)) {
+            gloop = gloopCache.get(id)!.value;
+            gloopCachedAt = gloopCache.get(id)!.at;
+          }
         }
+
+        try {
+          const cached = timeseriesCache.get(id);
+          if (cached) {
+            wikiHistory = cached.value;
+            wikiCachedAt = cached.at;
+            if (Date.now() - cached.at >= 3600000) wikiHistory = null;
+          }
+          if (!wikiHistory) {
+            const raw = asRecord(await wiki(`/timeseries?id=${id}&lookback=30d`));
+            const rawData = raw?.["data"];
+            const step = Number(raw?.["timestep"]);
+            if (!Array.isArray(rawData) || !Number.isFinite(step) || step <= 0)
+              throw new Error(`OSRS Wiki returned invalid time-series data for item ${id}`);
+            const dataArray = rawData
+              .map((candle) => {
+                const parsed = asRecord(candle);
+                if (
+                  !parsed ||
+                  !isFiniteNumber(parsed["timestamp"]) ||
+                  !isFiniteNumber(parsed["avgHighPrice"]) ||
+                  !isFiniteNumber(parsed["avgLowPrice"]) ||
+                  !isFiniteNumber(parsed["highPriceVolume"]) ||
+                  !isFiniteNumber(parsed["lowPriceVolume"])
+                )
+                  return null;
+                return {
+                  timestamp: parsed["timestamp"],
+                  avgHighPrice: parsed["avgHighPrice"],
+                  avgLowPrice: parsed["avgLowPrice"],
+                  highPriceVolume: parsed["highPriceVolume"],
+                  lowPriceVolume: parsed["lowPriceVolume"],
+                };
+              })
+              .filter((candle): candle is WikiCandle => candle !== null);
+            wikiHistory = { data: dataArray, timestep: step };
+            wikiCachedAt = Date.now();
+            timeseriesCache.set(id, { at: wikiCachedAt, value: wikiHistory });
+          }
+        } catch (error) {
+          failures.push({
+            source: "OSRS Wiki",
+            message: error instanceof Error ? error.message : "OSRS Wiki request failed",
+          });
+          if (timeseriesCache.has(id)) {
+            wikiHistory = timeseriesCache.get(id)!.value;
+            wikiCachedAt = timeseriesCache.get(id)!.at;
+          }
+        }
+
+        if (!gloop || !wikiHistory) {
+          return {
+            id,
+            error: true as const,
+            failures,
+            gloopCachedAt,
+            wikiCachedAt,
+          };
+        }
+        const history = bucketGloop(gloop);
+        return {
+          id,
+          history,
+          quoteHistory: wikiHistory,
+          volume24: volume24(gloop),
+          failures,
+          gloopCachedAt,
+          wikiCachedAt,
+        };
       }),
     );
   });

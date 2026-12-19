@@ -16,7 +16,9 @@ import {
   minutesUntilBuy,
   opportunityQualityScore,
   percentileRank,
+  replayTradeScenarios,
   summarizeLongRangeRegime,
+  summarizePatternRobustness,
   TOP_N,
   type ArbitragePattern,
   type GloopPoint,
@@ -29,10 +31,16 @@ import { getOsrsGameUpdates } from "@/lib/osrs-news.functions";
 import type { OsrsGameUpdate } from "@/lib/osrs-news";
 import {
   DEFAULT_TRADING_PROFILE,
+  ALERT_COOLDOWN_KEY,
+  TRADE_PLAN_KEY,
+  createManualTradePlan,
   isStrategyHoldAllowed,
+  parseAlertCooldowns,
+  parseManualTradePlans,
   parseTradingProfile,
   sizePosition,
   TRADING_PROFILE_KEY,
+  type ManualTradePlan,
   type TradingProfile,
 } from "@/lib/arbitrage/strategy";
 
@@ -42,8 +50,17 @@ type HistoryResult =
       history: { data: { timestamp: number; price: number }[]; timestep: number };
       quoteHistory: { data: WikiCandle[]; timestep: number };
       volume24: number;
+      failures: Array<{ source: "Weird Gloop" | "OSRS Wiki"; message: string }>;
+      gloopCachedAt: number | null;
+      wikiCachedAt: number | null;
     }
-  | { id: number; error: true };
+  | {
+      id: number;
+      error: true;
+      failures: Array<{ source: "Weird Gloop" | "OSRS Wiki"; message: string }>;
+      gloopCachedAt: number | null;
+      wikiCachedAt: number | null;
+    };
 type Row = {
   item: { id: number; name: string; members?: boolean; limit?: number | null };
   quote: {
@@ -409,6 +426,17 @@ function TimeArbitrageView() {
   );
   const [profileReady, setProfileReady] = useState(false);
   const [profileError, setProfileError] = useState("");
+  const [tradePlans, setTradePlans] = useState<ManualTradePlan[]>([]);
+  const [planError, setPlanError] = useState("");
+  const [alertCooldownMs, setAlertCooldownMs] = useState(30 * 60 * 1000);
+  const [alertCooldowns, setAlertCooldowns] = useState<Map<string, number>>(new Map());
+  const [historyFailures, setHistoryFailures] = useState<
+    Array<{ source: "Weird Gloop" | "OSRS Wiki"; message: string }>
+  >([]);
+  const [historyCacheTimes, setHistoryCacheTimes] = useState<{
+    gloop: number | null;
+    wiki: number | null;
+  }>({ gloop: null, wiki: null });
   const gameNews = useQuery({
     queryKey: ["official-osrs-game-updates"],
     queryFn: () => getOsrsGameUpdates(),
@@ -416,7 +444,6 @@ function TimeArbitrageView() {
   });
   const [alertsOn, setAlertsOn] = useState(false),
     [alertStatus, setAlertStatus] = useState("Alerts off");
-  const alerted = useRef(new Set<string>());
 
   useEffect(() => {
     setTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -442,6 +469,21 @@ function TimeArbitrageView() {
       );
     } finally {
       setProfileReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const plans = parseManualTradePlans(localStorage.getItem(TRADE_PLAN_KEY));
+      if (plans == null) setPlanError("Saved manual trade plans are invalid.");
+      else setTradePlans(plans.filter((plan) => plan.expiresAt > Date.now()));
+      setAlertCooldowns(parseAlertCooldowns(localStorage.getItem(ALERT_COOLDOWN_KEY)));
+    } catch (error) {
+      setPlanError(
+        error instanceof Error
+          ? `Browser storage unavailable: ${error.message}`
+          : "Browser storage unavailable.",
+      );
     }
   }, []);
 
@@ -472,6 +514,8 @@ function TimeArbitrageView() {
       setCandidates([]);
       setFailed(0);
       setErrorText("");
+      setHistoryFailures([]);
+      setHistoryCacheTimes({ gloop: null, wiki: null });
       try {
         const universe = await getArbitrageUniverse();
         if (cancelled) return;
@@ -492,18 +536,30 @@ function TimeArbitrageView() {
           })) as HistoryResult[];
           if (cancelled) return;
           const additions: Row[] = [];
+          const batchFailures: Array<{ source: "Weird Gloop" | "OSRS Wiki"; message: string }> = [];
+          let gloopCachedAt: number | null = null;
+          let wikiCachedAt: number | null = null;
           for (const result of results) {
             const row = batch.find((r) => r.item.id === result.id)!;
+            batchFailures.push(...result.failures);
+            gloopCachedAt = result.gloopCachedAt ?? gloopCachedAt;
+            wikiCachedAt = result.wikiCachedAt ?? wikiCachedAt;
             if ("error" in result) failures++;
-            else
+            else {
               additions.push({
                 ...row,
                 history: result.history,
                 quoteHistory: result.quoteHistory,
                 volume24: result.volume24,
               });
+            }
             loaded++;
           }
+          setHistoryFailures((prev) => [...prev, ...batchFailures]);
+          setHistoryCacheTimes((prev) => ({
+            gloop: gloopCachedAt ?? prev.gloop,
+            wiki: wikiCachedAt ?? prev.wiki,
+          }));
           setRows((prev) => [...prev, ...additions]);
           setFailed(failures);
           setProgress(`Checking real 90-day patterns · ${loaded} / ${initial.length} markets`);
@@ -514,9 +570,10 @@ function TimeArbitrageView() {
       } catch (error) {
         if (cancelled) return;
         setStatus("error");
-        setErrorText(
-          error instanceof Error ? error.message : "The public price feeds could not be reached.",
-        );
+        const message =
+          error instanceof Error ? error.message : "The public price feeds could not be reached.";
+        setErrorText(message);
+        setHistoryFailures([{ source: "OSRS Wiki", message }]);
         setProgress("No substitute data is shown.");
       }
     }
@@ -718,13 +775,21 @@ function TimeArbitrageView() {
       const open = m.minutes === 0 ? "open" : "approaching";
       const p = m.pattern.pattern!;
       const key = `${m.item.id}:${new Date(nowMs).toISOString().slice(0, 10)}:${p.entryHour}:${open}`;
-      if (alerted.current.has(key)) continue;
-      alerted.current.add(key);
+      const cooldownUntil = alertCooldowns.get(key) ?? 0;
+      if (cooldownUntil > nowMs) continue;
+      const nextCooldowns = new Map(alertCooldowns);
+      nextCooldowns.set(key, nowMs + alertCooldownMs);
+      setAlertCooldowns(nextCooldowns);
+      try {
+        localStorage.setItem(ALERT_COOLDOWN_KEY, JSON.stringify(Object.fromEntries(nextCooldowns)));
+      } catch {
+        // Cooldown remains in memory if browser storage is unavailable.
+      }
       new Notification(open === "open" ? "OSRS buy window open" : "OSRS buy window approaching", {
         body: `${m.item.name} · ${gp(m.quote.low)} low-side quote is within the historical buy band.`,
       });
     }
-  }, [alertsOn, status, nowMs, sortedMatches]);
+  }, [alertsOn, status, nowMs, sortedMatches, alertCooldownMs, alertCooldowns]);
 
   async function toggleAlerts() {
     if (alertsOn) {
@@ -744,7 +809,7 @@ function TimeArbitrageView() {
       Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
     if (permission === "granted") {
       setAlertsOn(true);
-      setAlertStatus("Alerts on · this tab must stay open");
+      setAlertStatus("Tab alerts on · background push unavailable; this tab must stay open");
     } else setAlertStatus("Alerts not permitted");
   }
 
@@ -754,6 +819,25 @@ function TimeArbitrageView() {
   };
 
   const featurePattern = featured?.pattern.pattern ?? null;
+  const featureRobustness = featurePattern
+    ? summarizePatternRobustness(featurePattern.holdoutCycles, featured!.item.name)
+    : null;
+  const featureScenarios =
+    featurePattern && featured
+      ? replayTradeScenarios(
+          featurePattern.buyGp,
+          featurePattern.sellGp,
+          featured.item.name,
+          sizePosition(
+            profile,
+            featurePattern.buyGp,
+            featured.pattern.buyLimit,
+            featurePattern.netProfitGp,
+            featurePattern.holdHours,
+            featured.volume24,
+          )?.quantity ?? 1,
+        )
+      : [];
   const gameUpdates = gameNews.data?.updates ?? [];
 
   const setProfileField = <K extends keyof TradingProfile>(field: K, value: TradingProfile[K]) => {
@@ -800,6 +884,54 @@ function TimeArbitrageView() {
         error instanceof Error
           ? `Could not reset profile: ${error.message}`
           : "Could not reset profile.",
+      );
+    }
+  };
+
+  const saveFeaturedPlan = () => {
+    if (!featured) return;
+    const pattern = featured.pattern.pattern;
+    if (!pattern) return;
+    const robustness = summarizePatternRobustness(pattern.holdoutCycles, featured.item.name);
+    const position = sizePosition(
+      profile,
+      pattern.buyGp,
+      featured.pattern.buyLimit,
+      pattern.netProfitGp,
+      pattern.holdHours,
+      featured.volume24,
+    );
+    const quantity = position?.quantity ?? Math.min(featured.pattern.buyLimit ?? 1, 1);
+    try {
+      const plan = createManualTradePlan(
+        {
+          itemId: featured.item.id,
+          itemName: featured.item.name,
+          expiresAt: Date.now() + Math.max(6, pattern.holdHours) * 3600000,
+          entryLowGp: Math.max(1, Math.floor(pattern.buyGp * 0.98)),
+          entryHighGp: Math.max(
+            1,
+            pattern.buyZoneMaxGp ? Math.ceil(pattern.buyZoneMaxGp) : Math.ceil(pattern.buyGp),
+          ),
+          sellTargetGp: Math.max(1, Math.round(pattern.sellGp)),
+          invalidationGp: Math.max(1, Math.floor(pattern.buyGp * 0.95)),
+          quantity,
+          evidence: {
+            netRoi: pattern.netRoi,
+            confidenceScore: pattern.confidenceScore,
+            holdoutCount: pattern.count,
+            worstNetRoi: robustness.worstNetRoi,
+          },
+        },
+        Date.now(),
+      );
+      const next = [...tradePlans.filter((saved) => saved.itemId !== plan.itemId), plan];
+      localStorage.setItem(TRADE_PLAN_KEY, JSON.stringify(next));
+      setTradePlans(next);
+      setPlanError("");
+    } catch (error) {
+      setPlanError(
+        error instanceof Error ? error.message : "Could not save the manual trade plan.",
       );
     }
   };
@@ -955,6 +1087,19 @@ function TimeArbitrageView() {
           </div>
           <div className="live-actions">
             <span className="live-alert-status">{alertStatus}</span>
+            <label className="live-field" style={{ minWidth: 180 }}>
+              Alert cooldown
+              <select
+                className="live-control"
+                value={alertCooldownMs}
+                onChange={(event) => setAlertCooldownMs(Number(event.target.value))}
+              >
+                <option value={30 * 60 * 1000}>30 minutes</option>
+                <option value={60 * 60 * 1000}>1 hour</option>
+                <option value={6 * 3600000}>6 hours</option>
+                <option value={24 * 3600000}>24 hours</option>
+              </select>
+            </label>
             <button className="live-button" onClick={() => void toggleAlerts()}>
               {alertsOn ? "Pause entry alerts" : "Enable entry alerts"}
             </button>
@@ -1075,6 +1220,42 @@ function TimeArbitrageView() {
           </p>
         )}
       </section>
+      <section className="live-card">
+        <div className="live-title">
+          <div>
+            <h3>Saved manual trade plans</h3>
+            <p>
+              Browser reminders only; no GE offers are placed. Plans expire and should be checked
+              against fresh quotes before you act.
+            </p>
+          </div>
+          <span className="live-kicker">{tradePlans.length} saved</span>
+        </div>
+        {planError && (
+          <p role="alert" className="live-error">
+            {planError}
+          </p>
+        )}
+        {tradePlans.length ? (
+          <div className="live-pills">
+            {tradePlans
+              .filter((plan) => plan.expiresAt > nowMs)
+              .map((plan) => (
+                <span className="live-pill" key={plan.id}>
+                  {plan.itemName}: buy {gp(plan.entryLowGp)}–{gp(plan.entryHighGp)} · sell{" "}
+                  {gp(plan.sellTargetGp)} · invalidates at {gp(plan.invalidationGp)} · qty{" "}
+                  {qty(plan.quantity)} · expires {quoteTime(plan.expiresAt / 1000, timeZone)} ·{" "}
+                  evidence {pct(plan.evidence.netRoi)} net ROI / {plan.evidence.confidenceScore}%
+                  confidence / {plan.evidence.holdoutCount} cycles
+                </span>
+              ))}
+          </div>
+        ) : (
+          <p className="live-meta">
+            No saved plans. Save the featured signal to create one locally.
+          </p>
+        )}
+      </section>
       {status === "error" && (
         <div className="live-error">
           <strong>Real market data could not be loaded.</strong> {errorText} No placeholder values
@@ -1087,6 +1268,51 @@ function TimeArbitrageView() {
           {failed > 0 ? ` · ${failed} history requests unavailable` : ""}
         </div>
         <div>{asOf ? `Latest observed quote ${quoteTime(asOf, timeZone)}` : ""}</div>
+      </div>
+      <div className="live-card" style={{ marginBottom: 12 }}>
+        <div className="live-title">
+          <div>
+            <h3>Data health</h3>
+            <p>
+              {status === "ready"
+                ? `${rows.length} / ${candidates.length} paired histories loaded`
+                : status === "history"
+                  ? "History requests are still running"
+                  : status === "loading"
+                    ? "Connecting to market and history sources"
+                    : "The public feed request failed"}
+            </p>
+          </div>
+          <span className="live-kicker">
+            {historyFailures.length
+              ? `${historyFailures.length} source${historyFailures.length === 1 ? "" : "s"} need retry`
+              : "Sources responding"}
+          </span>
+        </div>
+        {historyFailures.length ? (
+          <div className="live-pills">
+            {historyFailures.map((failure, index) => (
+              <span className="live-pill risk" key={`${failure.source}-${index}`}>
+                {failure.source} failed: {failure.message}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="live-meta">
+            No source-specific failures were reported for the latest load.
+          </p>
+        )}
+        <p className="live-meta">
+          {historyCacheTimes.gloop
+            ? `Weird Gloop last successful/served cache update ${quoteTime(historyCacheTimes.gloop / 1000, timeZone)}. `
+            : "Weird Gloop last successful update unknown. "}
+          {historyCacheTimes.wiki
+            ? `Wiki last successful/served cache update ${quoteTime(historyCacheTimes.wiki / 1000, timeZone)}. `
+            : "Wiki last successful update unknown. "}
+          {historyFailures.length
+            ? "Displayed retained cache values may be stale; retry is available with Refresh data."
+            : "Latest live observations are not guaranteed to be fresh; quote ages are shown per item."}
+        </p>
       </div>
       {entryWatch.length > 0 && (
         <div className="live-alerts" role="status">
@@ -1191,6 +1417,52 @@ function TimeArbitrageView() {
                   {hours(featurePattern?.holdHours ?? null)} pattern window
                 </span>
               </div>
+              {featureRobustness && (
+                <div className="live-pills">
+                  <span className="live-pill">{featureRobustness.sampleCount} holdout cycles</span>
+                  <span className="live-pill">
+                    {featureRobustness.profitableFoldPct == null
+                      ? "Profitable folds unknown"
+                      : `${featureRobustness.profitableFoldPct.toFixed(0)}% profitable folds`}
+                  </span>
+                  <span className="live-pill">
+                    Worst fold {featureRobustness.worstFold?.key ?? "unknown"} ·{" "}
+                    {pct(featureRobustness.worstFold?.worstNetRoi)}
+                  </span>
+                  <span className="live-pill">
+                    Max drawdown {pct(featureRobustness.maxDrawdownPct)}
+                  </span>
+                  <span className="live-pill">
+                    Idle capital {pct(featureRobustness.idleCapitalPct)}
+                  </span>
+                  {featureRobustness.sensitivity.map((s) => (
+                    <span className="live-pill" key={s.holdHours}>
+                      {s.holdHours}h sensitivity: {s.sampleCount} cycles · {pct(s.medianNetRoi)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {featureScenarios.length > 0 && (
+                <div className="live-pills">
+                  {featureScenarios.map((scenario) => (
+                    <span
+                      className={`live-pill ${scenario.name === "Stress" ? "risk" : ""}`}
+                      key={scenario.name}
+                    >
+                      {scenario.name}: {scenario.partialFillPct}% modeled fill ·{" "}
+                      {gp(scenario.netGp)} net · {pct(scenario.netRoi)} · {scenario.timeToFillHours}
+                      h to fill · {scenario.entrySlippagePct}% entry /{scenario.exitSlippagePct}%
+                      exit slip
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="live-actions">
+                <button className="live-button" type="button" onClick={saveFeaturedPlan}>
+                  Save manual trade plan
+                </button>
+                <span className="live-meta">Reminder only; you place and manage GE offers.</span>
+              </div>
               <p className="live-copy">
                 Latest low-side buy reference {gp(featured.quote.low)} · high-side sell reference{" "}
                 {gp(featured.quote.high)}. A quote is only treated as current for 30 minutes.
@@ -1200,12 +1472,16 @@ function TimeArbitrageView() {
             <div className="live-empty">
               <strong>
                 {status === "ready"
-                  ? "No gross-positive pattern matches these filters."
+                  ? rows.length === 0 || historyFailures.length > 0
+                    ? "Historical price data is unavailable."
+                    : "No qualifying pattern matches these filters."
                   : "Waiting for the real history scan."}
               </strong>
               <p>
                 {status === "ready"
-                  ? "The scanned markets did not show a buy-high to sell-low holdout return above your threshold. No sample prices or estimated signals are inserted."
+                  ? rows.length === 0 || historyFailures.length > 0
+                    ? "One or more history sources failed or returned no usable paired candles. This is not a no-pattern result."
+                    : "No real market signal passed the holdout and chosen filters. This is different from history unavailable."
                   : "Patterns appear only after actual historical series have been fetched and checked."}
               </p>
             </div>
@@ -1460,9 +1736,11 @@ function TimeArbitrageView() {
           holdout buy-price 75th percentile. The 24h volume / one GE limit ratio is a historical
           activity proxy, not live order-book depth. Net GP deducts the official 2% GE tax, rounded
           down per item and capped at 5,000,000 gp; the current Wiki-exempt item list is excluded.
-          Net per-limit assumes the full published 4-hour buy limit fills, with no slippage or
-          offer-fill guarantee. Browser alerts require permission and this tab to remain open.
-          Sources:{" "}
+          Net per-limit is a historical estimate, not a fill guarantee. Replay cards show
+          optimistic, base, and stress partial-fill, time-to-fill, and slippage cases separately;
+          none assumes order-book depth or guaranteed earnings. Manual plans are reminders only.
+          Browser alerts require permission and this tab to remain open; background push is not
+          available without push infrastructure and may vary by browser policy. Sources:{" "}
           <a
             target="_blank"
             rel="noreferrer"
