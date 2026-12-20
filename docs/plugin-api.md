@@ -5,8 +5,24 @@ Update my RuneLite plugin to use the same categories and server-side ordering as
 ## Connection
 
 - Production API base: `https://gppilot.lovable.app/api/public`
-- GET `/flips`, `/alerts`, `/alch`, `/flux`. No API key or login is required.
+- GET `/flips`, `/alerts`, `/alch`, `/flux`, `/time-arbitrage`. No API key or login is required.
 - The website changes must be published before production supports the new `category` parameter.
+
+## Public time arbitrage opportunities
+
+`GET /time-arbitrage` returns the public opportunities shown on the website's canonical `/time-arbitrage` page. It uses the same sources and pattern calculation: Weird Gloop 90-day training history and RuneScape Wiki 30-day holdout candles. The endpoint scans the page's default top 240 items by observed last-hour volume and applies its default visible filters and ranking. It accepts no query parameters; any query string returns 400. It is unauthenticated, supports CORS `GET` and `OPTIONS` from any origin, and responds to preflight with 204. Responses use the shared public market cache headers. Results are cached for one minute; a cached result is returned with `stale: true` after source failure. A cold market/history failure returns 502.
+
+The JSON response fields are:
+
+- `source`: string.
+- `generatedAt`: ISO timestamp string for calculation completion.
+- `priceUpdatedAt`: ISO timestamp string from the latest quote, or null if quote timestamps are unavailable.
+- `stale`: boolean.
+- `total`, `count`: equal numbers of returned opportunities; there is no pagination.
+- `totals`: object with numeric `trades`, `wins`, and `winPct`.
+- `items`: array of opportunities. Each object has numeric `id`; string `name`; numeric `expectedBuyGp`, `expectedSellGp`, `expectedNetGp`, `expectedNetPct`, `trades`, `wins`, `winPct`, `confidenceScore`, `trainingCycles`, `holdHours`, `buyHour`, `sellHour`, `volume24h`, and `qualityScore`; and `buyLimit` (number or null).
+
+`buyHour` and `sellHour` are UTC. `expectedBuyGp`/`expectedSellGp` are medians from the historical holdout candles; `expectedNetGp`/`expectedNetPct`, trade counts, win percentage, and confidence describe historical validation, not guaranteed fills or future performance. `qualityScore` is the website's default ranking heuristic. `volume24h` is observed history, not guaranteed liquidity. The feed contains public market opportunities only, never browser-local manual plans, account settings, or other private data. Preserve the freshness fields and avoid presenting estimates as guaranteed profits. The web page route is `/time-arbitrage`; `/arbitrage` is not a route.
 
 ## Public alerts
 
@@ -109,7 +125,6 @@ Use nullable boxed Long/Double fields for metrics; never turn null into zero. Ig
 
 Use async OkHttp requests, a 15-second timeout, cancellation/debouncing when filters change, and update Swing components on the EDT. Prevent old responses from replacing newer filter results. Refresh no more than once per minute; use priceUpdatedAt and show stale-data status. 400 means invalid query; 502 means price source unavailable. Preserve last successful results with a stale indicator on failure, not empty fake data.
 Tax is already included in netProfit (2%, capped at 5M per item); never subtract it twice. Alch has no GE sales tax. Volume is observed activity, not your queue position or a guaranteed fill time. Dumps are not guaranteed rebounds; pumps are not automatic buy recommendations. Safe & stable and Quick scalps are screening labels, not guarantees. Recommendations remain informational; never automate GE buying, selling or cancellation.
-
 
 ## Copy into Copilot: icon and API caching
 

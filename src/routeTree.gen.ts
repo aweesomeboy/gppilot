@@ -20,6 +20,7 @@ import { Route as ApiPublicFlipsRouteImport } from './routes/api/public/flips'
 import { Route as ApiPublicFluxRouteImport } from './routes/api/public/flux'
 import { Route as ApiPublicPricesRouteImport } from './routes/api/public/prices'
 import { Route as ApiPublicRecommendationRouteImport } from './routes/api/public/recommendation'
+import { Route as ApiPublicTimeArbitrageRouteImport } from './routes/api/public/time-arbitrage'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -77,6 +78,11 @@ const ApiPublicRecommendationRoute = ApiPublicRecommendationRouteImport.update({
   path: '/api/public/recommendation',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicTimeArbitrageRoute = ApiPublicTimeArbitrageRouteImport.update({
+  id: '/api/public/time-arbitrage',
+  path: '/api/public/time-arbitrage',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/api/public/flux': typeof ApiPublicFluxRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
+  '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -103,6 +110,7 @@ export interface FileRoutesByTo {
   '/api/public/flux': typeof ApiPublicFluxRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
+  '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/api/public/flux': typeof ApiPublicFluxRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
+  '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/api/public/flux'
     | '/api/public/prices'
     | '/api/public/recommendation'
+    | '/api/public/time-arbitrage'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -145,6 +155,7 @@ export interface FileRouteTypes {
     | '/api/public/flux'
     | '/api/public/prices'
     | '/api/public/recommendation'
+    | '/api/public/time-arbitrage'
   id:
     | '__root__'
     | '/'
@@ -158,6 +169,7 @@ export interface FileRouteTypes {
     | '/api/public/flux'
     | '/api/public/prices'
     | '/api/public/recommendation'
+    | '/api/public/time-arbitrage'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -172,6 +184,7 @@ export interface RootRouteChildren {
   ApiPublicFluxRoute: typeof ApiPublicFluxRoute
   ApiPublicPricesRoute: typeof ApiPublicPricesRoute
   ApiPublicRecommendationRoute: typeof ApiPublicRecommendationRoute
+  ApiPublicTimeArbitrageRoute: typeof ApiPublicTimeArbitrageRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -253,6 +266,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicRecommendationRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/time-arbitrage': {
+      id: '/api/public/time-arbitrage'
+      path: '/api/public/time-arbitrage'
+      fullPath: '/api/public/time-arbitrage'
+      preLoaderRoute: typeof ApiPublicTimeArbitrageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -268,6 +288,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicFluxRoute: ApiPublicFluxRoute,
   ApiPublicPricesRoute: ApiPublicPricesRoute,
   ApiPublicRecommendationRoute: ApiPublicRecommendationRoute,
+  ApiPublicTimeArbitrageRoute: ApiPublicTimeArbitrageRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
