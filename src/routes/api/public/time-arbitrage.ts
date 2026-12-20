@@ -1,7 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getTimeArbitrage } from "@/lib/time-arbitrage.functions";
 import { marketApiError, marketJson, publicMarketHeaders } from "@/lib/public-market-response";
-import { toPublicTimeArbitrageResponse } from "@/lib/time-arbitrage-api";
+import {
+  PUBLIC_TIME_ARBITRAGE_CACHE_CONTROL,
+  toPublicTimeArbitrageResponse,
+} from "@/lib/time-arbitrage-api";
 
 export const Route = createFileRoute("/api/public/time-arbitrage")({
   server: {
@@ -13,7 +16,12 @@ export const Route = createFileRoute("/api/public/time-arbitrage")({
         }
         try {
           const result = await getTimeArbitrage();
-          return marketJson(toPublicTimeArbitrageResponse(result));
+          return Response.json(toPublicTimeArbitrageResponse(result), {
+            headers: {
+              ...publicMarketHeaders,
+              "Cache-Control": PUBLIC_TIME_ARBITRAGE_CACHE_CONTROL,
+            },
+          });
         } catch (error) {
           return marketApiError(error);
         }

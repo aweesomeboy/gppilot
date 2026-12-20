@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { toPublicTimeArbitrageResponse } from "@/lib/time-arbitrage-api";
+import {
+  PUBLIC_TIME_ARBITRAGE_CACHE_CONTROL,
+  PUBLIC_TIME_ARBITRAGE_CANDIDATE_LIMIT,
+  selectPublicTimeArbitrageCandidates,
+  summarizePublicHistoryFailures,
+  toPublicTimeArbitrageResponse,
+} from "@/lib/time-arbitrage-api";
 import type { TimeArbitrageResult } from "@/lib/time-arbitrage.functions";
 
 const result: TimeArbitrageResult = {
@@ -33,6 +39,28 @@ const result: TimeArbitrageResult = {
 };
 
 describe("public time-arbitrage response", () => {
+  it("bounds public analysis and uses a dedicated shared-cache lifetime", () => {
+    expect(PUBLIC_TIME_ARBITRAGE_CANDIDATE_LIMIT).toBe(48);
+    const candidates = Array.from({ length: 240 }, (_, index) => index);
+    expect(selectPublicTimeArbitrageCandidates(candidates)).toEqual(
+      candidates.slice(0, PUBLIC_TIME_ARBITRAGE_CANDIDATE_LIMIT),
+    );
+    expect(PUBLIC_TIME_ARBITRAGE_CACHE_CONTROL).toBe(
+      "public, max-age=15, s-maxage=900, stale-while-revalidate=300",
+    );
+  });
+
+  it("summarizes source failures without retaining error details", () => {
+    const diagnostics = summarizePublicHistoryFailures([
+      { source: "Weird Gloop", message: "provider returned private detail" },
+      { source: "OSRS Wiki", message: "another private detail" },
+      { source: "OSRS Wiki", message: "third private detail" },
+    ]);
+
+    expect(diagnostics).toEqual({ weirdGloop: 1, osrsWiki: 2 });
+    expect(JSON.stringify(diagnostics)).not.toContain("private detail");
+  });
+
   it("publishes the shared opportunities with data timestamps and no internal diagnostics", () => {
     const response = toPublicTimeArbitrageResponse(result);
 

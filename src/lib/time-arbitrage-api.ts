@@ -1,5 +1,26 @@
 import type { TimeArbitrageResult } from "./time-arbitrage.functions";
 
+export const PUBLIC_TIME_ARBITRAGE_CANDIDATE_LIMIT = 48;
+export const PUBLIC_TIME_ARBITRAGE_CACHE_CONTROL =
+  "public, max-age=15, s-maxage=900, stale-while-revalidate=300";
+
+export function selectPublicTimeArbitrageCandidates<T>(candidates: readonly T[]) {
+  return candidates.slice(0, PUBLIC_TIME_ARBITRAGE_CANDIDATE_LIMIT);
+}
+
+export type PublicHistorySource = "Weird Gloop" | "OSRS Wiki";
+
+export function summarizePublicHistoryFailures(
+  failures: readonly { source: PublicHistorySource; message?: string }[],
+) {
+  const counts = { weirdGloop: 0, osrsWiki: 0 };
+  for (const { source } of failures) {
+    if (source === "Weird Gloop") counts.weirdGloop++;
+    else counts.osrsWiki++;
+  }
+  return counts;
+}
+
 export function toPublicTimeArbitrageResponse(result: TimeArbitrageResult) {
   return {
     source: "Weird Gloop and RuneScape Wiki historical prices",
