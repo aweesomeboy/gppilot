@@ -50,6 +50,7 @@ After publishing, all endpoints accept unauthenticated GET requests and return p
 - Alert item selection: `https://gppilot.lovable.app/api/public/alerts?include=2,42&exclude=42`
 - High Alch: `https://gppilot.lovable.app/api/public/alch?cash=5000000&mode=instant&profitable=true&minVolume=1000`
 - Market Flux: `https://gppilot.lovable.app/api/public/flux?cash=5000000&radar=dump&minVolume=1000`
+- Time arbitrage opportunities: `https://gppilot.lovable.app/api/public/time-arbitrage`
 
 ### Ranked alerts
 
@@ -74,6 +75,14 @@ Items include buy price, alch value, total item+rune cost, profit per alch, ROI,
 `radar=all|dump|pump` (default all), plus min/max pairs: `Change` (signed %), `Spike` (volume multiplier), `RecentVolume` (5m trades), `Confidence`, `Momentum`. `sort=name|high|low|fluxChange|momentum|recentVolume|volumeSpike|volume|confidence|lastTrade` (default volumeSpike).
 
 Only radar signals are returned: last completed 5m average differs from the 24h average by at least 5%, volume is at least 2× baseline and the 5m window has at least 10 trades. Missing observations never become signals. Items include dump/pump direction, signed price change, volume spike, 5m and 24h prices/volume, instant buy/sell prices, confidence, momentum and item identity/link/icon.
+
+### Time arbitrage opportunities
+
+`GET /api/public/time-arbitrage` returns the public opportunities shown on the `/time-arbitrage` page using its Weird Gloop 90-day training history and RuneScape Wiki 30-day holdout candles. It scans the page's default top 240 by observed last-hour volume and applies its default visible filters and ranking. It has no query parameters; requests with any query parameter return 400. It is unauthenticated, supports CORS `GET`/`OPTIONS` from any origin, and uses the same public-market cache headers as the other market endpoints. `OPTIONS` returns 204. The endpoint caches calculations for one minute and returns `stale: true` when a source failure requires serving cached data. A cold market/history failure returns 502.
+
+The response contains `source` (string), `generatedAt` (ISO timestamp), `priceUpdatedAt` (ISO timestamp or null when source quote timestamps are unavailable), `stale` (boolean), `total` and `count` (equal number of returned items), `totals` (`trades`, `wins`, `winPct`, all numbers), and `items`. Each item contains `id` (number), `name` (string), `expectedBuyGp`, `expectedSellGp`, `expectedNetGp`, `expectedNetPct`, `trades`, `wins`, `winPct`, `confidenceScore`, `trainingCycles`, `holdHours`, `buyHour`, `sellHour`, `volume24h`, and `qualityScore` (numbers), plus `buyLimit` (number or null). Hours are UTC. Expected prices, net values, and win metrics describe historical holdout observations; quality score is a ranking heuristic, not a forecast.
+
+The feed contains only public opportunity calculations, not browser-local manual plans, user accounts, or private data. Expected values and observed volume do not guarantee fills, liquidity, rebounds, or earnings. Use `stale`, `generatedAt`, and `priceUpdatedAt` to communicate freshness. The canonical website page is `/time-arbitrage`.
 
 ### Responses and freshness
 
