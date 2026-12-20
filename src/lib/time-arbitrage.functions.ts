@@ -1,17 +1,19 @@
-import { createServerFn } from "@tanstack/react-start";
 import {
   enrichPattern,
   findPattern,
   liveQuote,
   opportunityQualityScore,
   percentileRank,
-  TOP_N,
   type ArbitragePattern,
 } from "./arbitrage/pattern";
 import { getArbitrageHistories, getArbitrageUniverse, type Candidate } from "./arbitrage/sources";
 import { DEFAULT_TRADING_PROFILE, isStrategyHoldAllowed } from "./arbitrage/strategy";
+import {
+  selectPublicTimeArbitrageCandidates,
+  summarizePublicHistoryFailures,
+} from "./time-arbitrage-api";
 
-const CACHE_TTL = 60 * 1000;
+const CACHE_TTL = 15 * 60 * 1000;
 const HISTORY_BATCH_SIZE = 8;
 
 export type PublicTimeArbitrageItem = {
@@ -58,14 +60,15 @@ type RankedPattern = {
   qualityScore: number;
 };
 
-let cache: TimeArbitrageResult | null = null;
+let cache: { cachedAt: number; result: TimeArbitrageResult } | null = null;
 
 async function loadTimeArbitrage(): Promise<TimeArbitrageResult> {
   const universe = await getArbitrageUniverse();
-  const candidates = universe.candidates.slice(0, TOP_N);
+  const candidates = selectPublicTimeArbitrageCandidates(universe.candidates);
   const patterns: Omit<RankedPattern, "qualityScore">[] = [];
   let skipped = 0;
   let stale = false;
+  const historyFailures: Array<{ source: "Weird Gloop" | "OSRS Wiki" }> = [];
   const now = Date.now();
 
   for (let start = 0; start < candidates.length; start += HISTORY_BATCH_SIZE) {
@@ -78,6 +81,7 @@ async function loadTimeArbitrage(): Promise<TimeArbitrageResult> {
       const candidate = batch.find(({ item }) => item.id === result.id);
       if (!candidate) continue;
       if (result.failures.length > 0) stale = true;
+      historyFailures.push(...result.failures.map(({ source }) => ({ source })));
       if ("error" in result) {
         skipped++;
         continue;
@@ -102,6 +106,11 @@ async function loadTimeArbitrage(): Promise<TimeArbitrageResult> {
   }
 
   if (candidates.length > 0 && skipped === candidates.length) {
+    console.error("Public time-arbitrage history failed for all candidates", {
+      candidateCount: candidates.length,
+      skippedCount: skipped,
+      sourceFailures: summarizePublicHistoryFailures(historyFailures),
+    });
     throw new Error("No arbitrage histories could be loaded.");
   }
 
@@ -175,14 +184,19 @@ async function loadTimeArbitrage(): Promise<TimeArbitrageResult> {
   };
 }
 
-export const getTimeArbitrage = createServerFn({ method: "GET" }).handler(async () => {
-  if (cache && Date.now() - cache.at < CACHE_TTL) return cache;
+export async function getTimeArbitrage() {
+  const now = Date.now();
+  if (cache && now - cache.cachedAt < CACHE_TTL) return cache.result;
   try {
     const result = await loadTimeArbitrage();
-    cache = result;
+    cache = { cachedAt: Date.now(), result };
     return result;
   } catch (error) {
-    if (cache) return { ...cache, stale: true };
+    if (cache) {
+      const staleResult = { ...cache.result, stale: true };
+      cache = { cachedAt: Date.now(), result: staleResult };
+      return staleResult;
+    }
     throw error;
   }
-});
+}
