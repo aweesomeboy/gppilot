@@ -24,6 +24,16 @@ The JSON response fields are:
 
 `buyHour` and `sellHour` are UTC. `expectedBuyGp`/`expectedSellGp` are medians from historical holdout candles; `expectedNetGp`/`expectedNetPct`, trade counts, win percentage, and confidence describe historical validation, not guaranteed fills or future performance. `qualityScore` is the website's default ranking heuristic. `volume24h` is observed history, not guaranteed liquidity. Use `generatedAt` and `priceUpdatedAt` to assess age; `stale` denotes source fallback in the calculation and does not change just because a CDN cache is serving a previously successful response. The feed contains public market opportunities only, never browser-local manual plans, account settings, or other private data. Preserve freshness fields and avoid presenting estimates as guaranteed profits. The web page route is `/time-arbitrage`; `/arbitrage` is not a route.
 
+## Public cash plan
+
+Example production URL: `https://gppilot.lovable.app/api/public/plan?cash=5000000&slots=8`
+
+`GET /api/public/plan` returns a read-only plan from the shared site flip calculations. `cash` is required and must be a positive safe integer in GP. `slots` defaults to 8 and accepts integers 1–8. Unknown, repeated, malformed, or invalid parameters return 400. The endpoint requires no API key or login, allows CORS GET/OPTIONS from any origin, and answers OPTIONS with 204.
+
+The planner applies the website's Balanced flip risk gates and default potential ordering. It excludes unprofitable candidates, divides cash equally among viable ranked candidates, skips candidates that cannot buy one item with their current share, and recomputes the share for the remaining picks. Quantity is capped at each item's known 4h buy limit. Remaining cash after a limit cap is left unallocated; total cost cannot exceed the supplied stack.
+
+Response: `updatedAt` (ISO timestamp from the market snapshot), integer `totalCost`, integer `totalProfit`, and `items[]`. Item fields: `itemId` (integer), `name` (string), `buyPrice`, `sellPrice`, `quantity`, `cost`, and `profit` (whole-GP integers), `roi` (decimal percentage: net profit divided by cost × 100), `volume24h` (observed trades), and `confidence` (0–100). Profit is net of GE tax. This feed is public market data only and contains no player/account data. Observed volume and expected estimates are not guarantees of fills, liquidity, or earnings.
+
 ## Public alerts
 
 `GET /alerts` is a dedicated ranked alert feed, not an alias for `/flips`. It combines the website's existing flip/alchemy calculations with observed dump/pump signals. The endpoint is stateless and requires no API key or login. Examples:

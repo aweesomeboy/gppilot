@@ -51,6 +51,7 @@ After publishing, all endpoints accept unauthenticated GET requests and return p
 - High Alch: `https://gppilot.lovable.app/api/public/alch?cash=5000000&mode=instant&profitable=true&minVolume=1000`
 - Market Flux: `https://gppilot.lovable.app/api/public/flux?cash=5000000&radar=dump&minVolume=1000`
 - Time arbitrage opportunities: `https://gppilot.lovable.app/api/public/time-arbitrage`
+- Cash plan: `https://gppilot.lovable.app/api/public/plan?cash=5000000&slots=8`
 
 ### Ranked alerts
 
@@ -83,6 +84,14 @@ Only radar signals are returned: last completed 5m average differs from the 24h 
 The response contains `source` (string), `generatedAt` (ISO timestamp), `priceUpdatedAt` (ISO timestamp or null when source quote timestamps are unavailable), `stale` (boolean), `total` and `count` (equal number of returned items), `totals` (`trades`, `wins`, `winPct`, all numbers), and `items`. Each item contains `id` (number), `name` (string), `expectedBuyGp`, `expectedSellGp`, `expectedNetGp`, `expectedNetPct`, `trades`, `wins`, `winPct`, `confidenceScore`, `trainingCycles`, `holdHours`, `buyHour`, `sellHour`, `volume24h`, and `qualityScore` (numbers), plus `buyLimit` (number or null). Hours are UTC. Compare `generatedAt` and `priceUpdatedAt` with the current time; `stale` indicates source fallback during calculation, while CDN caching can also make a successful response older than its generated timestamp. Expected prices, net values, and win metrics describe historical holdout observations; quality score is a ranking heuristic, not a forecast.
 
 The feed contains only public opportunity calculations, not browser-local manual plans, user accounts, or private data. Expected values and observed volume do not guarantee fills, liquidity, rebounds, or earnings. Use `stale`, `generatedAt`, and `priceUpdatedAt` to communicate freshness. The canonical website page is `/time-arbitrage`.
+
+### Public cash plan
+
+`GET /api/public/plan?cash=5000000&slots=8` creates a read-only public plan from the shared flip calculations. `cash` is required and must be a positive safe integer in GP; `slots` is optional, defaults to 8, and must be an integer from 1 to 8. Unknown, repeated, malformed, or invalid parameters return 400. The endpoint is unauthenticated, supports CORS GET/OPTIONS from any origin, and OPTIONS returns 204.
+
+Candidates use the website's Balanced flip risk gates and default potential ranking, with unprofitable flips excluded. The plan divides cash equally across viable ranked items, dropping candidates that cannot buy one item at the current share and recalculating the share across the remaining picks. Quantity is capped by the item's known 4h buy limit. Cash left because of a buy-limit cap remains unallocated; `totalCost` never exceeds `cash`.
+
+The response contains `updatedAt` (ISO market snapshot timestamp), integer `totalCost`, integer `totalProfit`, and `items`. Each item contains `itemId`, `name`, integer `buyPrice`, integer `sellPrice`, integer `quantity`, integer `cost`, integer `profit` (net of GE tax), `roi` (decimal percentage, `profit / cost * 100`), `volume24h` (observed trades), and `confidence` (0–100). No user/account data is used. Prices, volume, confidence, and expected profit do not guarantee fills, liquidity, or earnings.
 
 ### Responses and freshness
 

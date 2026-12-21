@@ -18,6 +18,7 @@ import { Route as ApiPublicAlchRouteImport } from './routes/api/public/alch'
 import { Route as ApiPublicAlertsRouteImport } from './routes/api/public/alerts'
 import { Route as ApiPublicFlipsRouteImport } from './routes/api/public/flips'
 import { Route as ApiPublicFluxRouteImport } from './routes/api/public/flux'
+import { Route as ApiPublicPlanRouteImport } from './routes/api/public/plan'
 import { Route as ApiPublicPricesRouteImport } from './routes/api/public/prices'
 import { Route as ApiPublicRecommendationRouteImport } from './routes/api/public/recommendation'
 import { Route as ApiPublicTimeArbitrageRouteImport } from './routes/api/public/time-arbitrage'
@@ -68,6 +69,11 @@ const ApiPublicFluxRoute = ApiPublicFluxRouteImport.update({
   path: '/api/public/flux',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicPlanRoute = ApiPublicPlanRouteImport.update({
+  id: '/api/public/plan',
+  path: '/api/public/plan',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicPricesRoute = ApiPublicPricesRouteImport.update({
   id: '/api/public/prices',
   path: '/api/public/prices',
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
+  '/api/public/plan': typeof ApiPublicPlanRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
   '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
@@ -108,6 +115,7 @@ export interface FileRoutesByTo {
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
+  '/api/public/plan': typeof ApiPublicPlanRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
   '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
@@ -123,6 +131,7 @@ export interface FileRoutesById {
   '/api/public/alerts': typeof ApiPublicAlertsRoute
   '/api/public/flips': typeof ApiPublicFlipsRoute
   '/api/public/flux': typeof ApiPublicFluxRoute
+  '/api/public/plan': typeof ApiPublicPlanRoute
   '/api/public/prices': typeof ApiPublicPricesRoute
   '/api/public/recommendation': typeof ApiPublicRecommendationRoute
   '/api/public/time-arbitrage': typeof ApiPublicTimeArbitrageRoute
@@ -139,6 +148,7 @@ export interface FileRouteTypes {
     | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
+    | '/api/public/plan'
     | '/api/public/prices'
     | '/api/public/recommendation'
     | '/api/public/time-arbitrage'
@@ -153,6 +163,7 @@ export interface FileRouteTypes {
     | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
+    | '/api/public/plan'
     | '/api/public/prices'
     | '/api/public/recommendation'
     | '/api/public/time-arbitrage'
@@ -167,6 +178,7 @@ export interface FileRouteTypes {
     | '/api/public/alerts'
     | '/api/public/flips'
     | '/api/public/flux'
+    | '/api/public/plan'
     | '/api/public/prices'
     | '/api/public/recommendation'
     | '/api/public/time-arbitrage'
@@ -182,6 +194,7 @@ export interface RootRouteChildren {
   ApiPublicAlertsRoute: typeof ApiPublicAlertsRoute
   ApiPublicFlipsRoute: typeof ApiPublicFlipsRoute
   ApiPublicFluxRoute: typeof ApiPublicFluxRoute
+  ApiPublicPlanRoute: typeof ApiPublicPlanRoute
   ApiPublicPricesRoute: typeof ApiPublicPricesRoute
   ApiPublicRecommendationRoute: typeof ApiPublicRecommendationRoute
   ApiPublicTimeArbitrageRoute: typeof ApiPublicTimeArbitrageRoute
@@ -252,6 +265,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicFluxRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/plan': {
+      id: '/api/public/plan'
+      path: '/api/public/plan'
+      fullPath: '/api/public/plan'
+      preLoaderRoute: typeof ApiPublicPlanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/prices': {
       id: '/api/public/prices'
       path: '/api/public/prices'
@@ -286,6 +306,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicAlertsRoute: ApiPublicAlertsRoute,
   ApiPublicFlipsRoute: ApiPublicFlipsRoute,
   ApiPublicFluxRoute: ApiPublicFluxRoute,
+  ApiPublicPlanRoute: ApiPublicPlanRoute,
   ApiPublicPricesRoute: ApiPublicPricesRoute,
   ApiPublicRecommendationRoute: ApiPublicRecommendationRoute,
   ApiPublicTimeArbitrageRoute: ApiPublicTimeArbitrageRoute,
